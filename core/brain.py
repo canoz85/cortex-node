@@ -7,9 +7,9 @@ from typing import Protocol
 from core.protocol.enums import BrainOutcomeKind
 from core.protocol.models import BrainInput, BrainOutcome
 from core.protocol.completion_identity import fingerprint
-from core.brain_inspection import displayed_records, inspectable_values, record_reference
+from core.brain_inspection import displayed_records, inspectable_values
 from core.brain_evidence_policy import (
-    MAX_CURRENT_ATTEMPT_RECORDS, MAX_VALUE_CHARS, PAYLOAD_CHARS, compact_value, fits_display_budget,
+    MAX_VALUE_CHARS, PAYLOAD_CHARS, compact_value,
 )
 from core.tool_call_guard import DUPLICATE_SUCCESSFUL_CALL
 from core.source_evidence import derive_source_observations
@@ -79,18 +79,14 @@ def _build_step_progress_messages(
         return []
 
     current, prior, failed = displayed_records(brain_input)
-    count = len(current) + len(prior) + len(failed)
-    budget = min(MAX_VALUE_CHARS, PAYLOAD_CHARS // (4 * max(count, 1)))
 
     reference_index = 0
 
-    def project(record, record_index=None):
-        nonlocal reference_index
-        reference_index += 1
+    def project(record, ref, record_index=None, budget=None):
         result = record.result
         item = {"tool": record.tool_name, "args": record.arguments, "success": result.success,
                 "step": record.step_id, "request_id": result.request_id,
-                "evidence_ref": f"ev{reference_index}"}
+                "evidence_ref": ref}
         if record_index is not None:
             item["record_index"] = record_index
         for key in ("execution_id", "plan_id", "plan_revision"):
@@ -121,13 +117,7 @@ def _build_step_progress_messages(
         if evidence is not None:
             details[evidence_key] = evidence
 
-        # The delivered result identifies this decision even if history is
-        # unchanged on a later retry. Always display the canonical record.
-        delivered = brain_input.last_tool_result
-        if (record_index == len(current) - 1 and delivered is not None
-                and record is history[-1] and delivered.request_id == result.request_id
-                # Keep the existing fresh-observation decision independent of alias length.
-                and fits_display_budget({**item, "evidence_ref": record_reference(record)}, budget)):
+        if budget is None:
             return item
 
         item["args"] = compact_value(record.arguments, budget)
@@ -151,12 +141,88 @@ def _build_step_progress_messages(
             item["inspectable"] = inspectable
         return item
 
-    payload = {
-        "current_attempts": [project(r, i) for i, r in enumerate(current)],
-        "prior_facts": [project(r) for r in prior],
-        "prior_failures": [project(r) for r in failed],
-        "source_observations": derive_source_observations(history, brain_input.identity.execution_id),
-    }
+    # Account for the whole serialized payload, including metadata, markers and
+    # the longer dispatch-local aliases substituted by EvidenceInspection.
+    observations = derive_source_observations(history, brain_input.identity.execution_id)
+    observation_marker = {"omitted_due_to_budget": True}
+    payload = {"current_attempts": [], "prior_facts": [], "prior_failures": [],
+               "source_observations": observation_marker, "omitted_record_count": 0}
+    groups = (("current_attempts", current), ("prior_facts", prior), ("prior_failures", failed))
+    candidates = []
+    for group, records in groups:
+        for index, record in enumerate(records):
+            reference_index += 1
+            ref = f"ev{reference_index}"
+            candidates.append((group, record, ref, index if group == "current_attempts" else None))
+
+    def size():
+        encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+        # Reserve room for dispatch-local aliases, including their ev prefix.
+        reserve = sum(66 - len(item["evidence_ref"])
+                      for group, _ in groups for item in payload[group])
+        return len(encoded) + reserve
+
+    def add(group, item, limit=PAYLOAD_CHARS):
+        payload[group].append(item)
+        if size() <= limit:
+            return True
+        payload[group].pop()
+        return False
+
+    payload["omitted_record_count"] = len(candidates)
+    active = [entry for entry in candidates if entry[0] == "current_attempts"]
+    # Test the entire active set first: no field-level limits apply if it fits.
+    full_active = [project(record, ref, index) for _, record, ref, index in active]
+    payload["current_attempts"] = full_active
+    payload["omitted_record_count"] -= len(active)
+    active_fits = size() <= PAYLOAD_CHARS
+    if not active_fits:
+        payload["current_attempts"] = []
+        payload["omitted_record_count"] += len(active)
+
+    def add_compacted(entry, limit, field_cap):
+        group, record, ref, index = entry
+        # Search for a projection that fits after its metadata and canonical
+        # inspectable paths have been included in the serialized accounting.
+        low, high = 0, field_cap
+        best = None
+        while low <= high:
+            middle = (low + high) // 2
+            item = project(record, ref, index, middle)
+            if add(group, item, limit):
+                payload[group].pop()
+                best = item
+                low = middle + 1
+            else:
+                high = middle - 1
+        return best is not None and add(group, best, limit)
+
+    if not active_fits:
+        for position, entry in enumerate(active):
+            remaining = len(active) - position
+            share = max(0, (PAYLOAD_CHARS - size()) // remaining)
+            group, record, ref, index = entry
+            if (add(group, project(record, ref, index), size() + share)
+                    or add_compacted(entry, size() + share, share)):
+                payload["omitted_record_count"] -= 1
+
+    historical = candidates[len(active):]
+    historical_budget = min(MAX_VALUE_CHARS, max(0, (PAYLOAD_CHARS - size()) // (4 * max(len(historical), 1))))
+    for entry in historical:
+        if add_compacted(entry, PAYLOAD_CHARS, historical_budget):
+            payload["omitted_record_count"] -= 1
+
+    payload["source_observations"] = observations
+    if size() > PAYLOAD_CHARS:
+        payload["source_observations"] = observation_marker
+        available = max(0, PAYLOAD_CHARS - size() + len(json.dumps(
+            observation_marker, ensure_ascii=True, separators=(",", ":"))))
+        payload["source_observations"] = compact_value(observations, available)
+        if size() > PAYLOAD_CHARS:
+            payload["source_observations"] = observation_marker
+
+    if not payload["omitted_record_count"]:
+        del payload["omitted_record_count"]
 
     return [
         BrainMessage(

@@ -48,5 +48,8 @@ benchmarks/results/*.md
 Thumbs.db
 
 # Agent sandbox output (keep only README tracked)
-workspace/
+# Local RAG knowledge collection
+/knowledge/*
+!/knowledge/README.md
 knowledge_bk/
+workspace/

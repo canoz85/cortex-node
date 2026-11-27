@@ -17,6 +17,12 @@ from test_brain_compact_evidence import record
 from test_brain_outcomes import brain_input, evidence_prompt, native_action
 
 
+
+@pytest.fixture(autouse=True)
+def pressure_evidence_budget(monkeypatch):
+    # Exercise the inspection protocol with evidence that exceeds the allowance.
+    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1800)
+
 def context(data=None, **changes):
     captured = record(data if data is not None else {"body": "prefix " * 1000 + "HIDDEN FINDING" + " tail" * 1000})
     captured = captured.model_copy(update=changes)
@@ -304,12 +310,13 @@ def test_short_references_and_canonical_identity_are_separate(monkeypatch):
     assert second.inspect(args)["error"] == "unknown_or_stale_evidence_ref"
 
 
-def test_inspectable_collection_paths_and_visible_values():
-    ctx = context({"rows": list(range(90)), "small": "visible", "nested": {"flag": True}}).model_copy(update={"last_tool_result": None})
+def test_inspectable_collection_paths_and_visible_values(monkeypatch):
+    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1400)
+    ctx = context({"rows": list(range(900)), "small": "visible", "nested": {"flag": True}}).model_copy(update={"last_tool_result": None})
     session, view = bound_view(ctx)
     display, = view["current_attempts"]
     assert display["inspectable"] == [{"path": ["result", "data", "rows"], "type": "array",
-                                         "captured_count": 90, "additional_detail": True}]
+                                         "captured_count": 900, "additional_detail": True}]
     entry, = display["inspectable"]
     assert session.inspect({"evidence_ref": display["evidence_ref"], "path": entry["path"],
                             "start": 40, "end": 45})["value"] == list(range(40, 45))

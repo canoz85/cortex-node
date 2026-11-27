@@ -191,10 +191,22 @@ class WorkspaceRAG:
             return 0
 
         try:
-            vectors = self._get_embeddings().embed_documents([chunk.text for chunk in self._chunks])
-            for chunk, vector in zip(self._chunks, vectors, strict=False):
+            client = self._get_embeddings()
+            texts = [chunk.text for chunk in self._chunks]
+
+            vectors = []
+            batch_size = 16
+
+            # Generate document embeddings in batches.
+            for i in range(0, len(texts), batch_size):
+                batch = texts[i:i + batch_size]
+                vectors.extend(client.embed_documents(batch))
+
+            for chunk, vector in zip(self._chunks, vectors, strict=True):
                 chunk.embedding = list(vector)
-        except Exception:
+
+        except Exception as exc:
+            print(f"[RAG] Document embedding failed: {exc}")
             for chunk in self._chunks:
                 chunk.embedding = None
 

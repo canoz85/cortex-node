@@ -21,6 +21,12 @@ from test_brain_inspection import bound_view, context
 from test_brain_outcomes import native_action
 
 
+
+@pytest.fixture(autouse=True)
+def pressure_evidence_budget(monkeypatch):
+    # Exercise the inspection protocol with evidence that exceeds the allowance.
+    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1800)
+
 def setup_search(data=None):
     ctx = context(data).model_copy(update={"last_tool_result": None})
     inspection, view = bound_view(ctx)
