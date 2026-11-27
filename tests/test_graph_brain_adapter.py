@@ -200,6 +200,7 @@ def test_graph_brain_execution_with_injected_planner_result():
     assert bindings[0][0] is read_file
     assert {item["function"]["name"] for item in bindings[0][1:]} == {
         "brain_step_completed", "brain_step_failed", "brain_replan_requested",
+        "brain_inspect_evidence", "brain_search_evidence",
     }
     assert all("BRAIN NATIVE CALL CONTRACT" in prompt for _, prompt in calls)
     assert "Return one native action" in calls[0][1]

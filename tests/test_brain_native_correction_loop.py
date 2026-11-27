@@ -71,8 +71,7 @@ def test_each_response_reuses_checks_and_only_accepted_calls_create_requests(rep
 @pytest.mark.parametrize("corrections,kind,reasons", [
     ([DONE], Kind.STEP_COMPLETED, ["duplicate_successful_call", None]),
     ([PSEUDO, DONE], Kind.STEP_COMPLETED, ["duplicate_successful_call", "missing_native_call", None]),
-    (["duplicate", DONE], Kind.STEP_COMPLETED, ["duplicate_successful_call", "duplicate_successful_call", None]),
-    (["duplicate", "duplicate"], Kind.INVALID_OUTPUT, ["duplicate_successful_call"] * 3),
+    (["duplicate"], Kind.INVALID_OUTPUT, ["duplicate_successful_call"] * 2),
 ])
 def test_mutating_replay_never_executes_twice_while_corrections_are_revalidated(setup, corrections, kind, reasons,
                                                                            monkeypatch, caplog):

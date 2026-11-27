@@ -332,7 +332,7 @@ def test_live_loop_shape_projects_success_then_rejects_duplicate_with_bounded_co
         assert attempt["evidence"]["matches"] == []
     assert "duplicate_successful_call" in model.calls[2][-1].content
     assert "no tool was executed" in model.calls[2][-1].content
-    assert len(case.calls) == 1 and len(model.calls) == (3 if obeys_correction else 4)
+    assert len(case.calls) == 1 and len(model.calls) == 3
     assert len(after_success.execution_state.working.tool_execution_history) == 1
     if obeys_correction:
         assert after_success.worker_result.kind == Kind.STEP_COMPLETED
