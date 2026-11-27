@@ -309,7 +309,7 @@ def test_only_visible_current_step_records_receive_refs():
     context = evidence_context(count=MAX_CURRENT_ATTEMPT_RECORDS + 1)
     payload = evidence_prompt(context)
     assert len(payload["current_attempts"]) == MAX_CURRENT_ATTEMPT_RECORDS
-    assert all("evidence_ref" not in record for record in payload["current_attempts"])
+    assert all("evidence_ref" in record for record in payload["current_attempts"])
     assert [r["request_id"] for r in payload["current_attempts"]] == [
         r.result.request_id for r in context.tool_execution_history[1:]]
     assert [record["record_index"] for record in payload["current_attempts"]] == list(range(MAX_CURRENT_ATTEMPT_RECORDS))
@@ -447,6 +447,7 @@ def test_provider_binds_only_plan_authorized_tools_and_keeps_supporting_tools():
     assert bound_names == {
         "read_file", "list_files", "brain_step_completed",
         "brain_step_failed", "brain_replan_requested",
+        "brain_inspect_evidence", "brain_search_evidence",
     }
 
 
@@ -622,6 +623,7 @@ def test_failure_projection_has_facts_without_controller_retry_or_schedule_state
     context = context.model_copy(update={"tool_execution_history": (record,), "retry": RetryMetadata(retry_count=2, max_retries=3)})
     evidence = evidence_prompt(context)
     assert set(evidence) == {"current_attempts", "prior_facts", "prior_failures", "source_observations"}
+    assert evidence["current_attempts"][0].pop("evidence_ref")
     assert evidence["current_attempts"] == [{"tool": "read_file", "args": {"path": "missing.txt"},
         "step": "s1", "request_id": "req1", "success": False, "error": {"message": "read"}, "record_index": 0}]
     assert "matching_failure_count" not in json.dumps(evidence)

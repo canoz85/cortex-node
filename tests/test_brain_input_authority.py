@@ -337,6 +337,7 @@ def test_successful_read_is_grounded_before_brain_can_repeat_the_same_call():
             if message.content.startswith("Execution evidence v1:")
         )
         attempt = json.loads(evidence_message.split("\n", 1)[1])["current_attempts"][0]
+        assert attempt.pop("evidence_ref")
         assert attempt == {
             "step": step.step_id, "request_id": "read-session", "message": record.result.message,
             "tool": "read_file",
@@ -472,7 +473,7 @@ def test_prior_facts_inform_new_task_without_model_selected_evidence_ids():
     evidence = json.loads(data.split("\n", 1)[1])
     assert evidence["current_attempts"] == []
     assert evidence["prior_facts"][0]["evidence"] == {"entries": ["c.py"]}
-    assert "evidence_ref" not in evidence["prior_facts"][0]
+    assert evidence["prior_facts"][0]["evidence_ref"]
     active_step = next(
         message.content for message in model.calls[-1]
         if message.content.startswith("Active step:\n")

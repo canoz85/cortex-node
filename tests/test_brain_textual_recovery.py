@@ -133,7 +133,7 @@ def test_recovered_tool_keeps_duplicate_protection():
     context = context.model_copy(update={"tool_execution_history": (record,)})
     outcome = provider.generate(context, ())
     assert outcome.error_code == "duplicate_successful_call" and outcome.tool_request is None
-    assert len(model.calls) == 3
+    assert len(model.calls) == 2  # One duplicate explanation; a repeated proposal fails.
     tool.invoke.assert_not_called()
 
 

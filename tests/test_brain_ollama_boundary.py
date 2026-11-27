@@ -127,5 +127,6 @@ def test_active_task_is_last_user_turn_at_ollama_boundary_without_filtering_tool
     assert {t["function"]["name"] for t in request["tools"]} == {
         "git_status", "git_diff", "git_log", "git_show",
         "brain_step_completed", "brain_step_failed", "brain_replan_requested",
+        "brain_inspect_evidence", "brain_search_evidence",
     }
 

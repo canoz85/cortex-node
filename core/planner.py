@@ -59,7 +59,8 @@ guaranteed execution. Paginated evidence may require continuation.
 STEP SEMANTICS:
 
 - Produce the smallest sufficient plan. A plan may contain at most {max_proposed_steps} steps.
-  Each step is one logical runtime stage and names one available primary_tool.
+  Each step is one logical runtime stage with one coherent, independently completable
+  outcome and names one available primary_tool.
   This is Brain's primary capability hint, not an exclusive tool restriction.
   One logical step may invoke its primary tool repeatedly for runtime-discovered
   items or continuation; discovering item identities does not itself require more steps.
@@ -67,14 +68,22 @@ STEP SEMANTICS:
   step's title or description. Describe the intended result rather than tool-call syntax.
   Any value required for execution must appear in the responsible step semantics.
   A conditional mutation may correctly make no change when its guard is false.
-- When a request asks for analysis, interpretation, inference, comparison, diagnosis,
-  chronology, recommendations or anomaly detection, describe both the evidence to acquire
-  and the semantic result that evidence should support in the same step. For example,
+- When materially useful, state in the description what must be established, the
+  necessary evidence, a recognizable completion condition, and important scope boundaries.
+  Prefer concise prose; do not mechanically add Goal, Required evidence, Completion or
+  Scope labels unless they improve clarity. Specify evidence needs without inventing
+  findings or requirements beyond the request.
+- Evidence acquisition and local interpretation may stay in the same step when they
+  serve one outcome. Preserve the requested semantic result, not just the acquisition.
+  For example, "Inspect main.py and establish the literal Planner and Brain defaults"
+  is one coherent outcome. For analysis requests,
   say "Read the financial history and reconstruct its chronology," not only "Read the file";
   say "Examine the log and infer the likely root cause," not only "Read the log";
   say "Compare the records and identify inconsistencies," not only "Read the records."
-  Keep such steps outcome-oriented and do not add a separate reasoning-only step when
-  the evidence-acquiring stage can produce the requested result.
+- Do not absorb a separate cross-source decision, recommendation or policy choice into
+  an evidence-acquiring step merely because the evidence is available there. Distinguish
+  independently completable outcomes without splitting every observation or inference
+  into a separate step.
 - Classify each intended step answer with deliverable_kind. Use semantic for a
   derived finding, explanation, selected item or interpretation. Use
   exact_enumeration when the collection itself is requested as the answer: every
@@ -88,8 +97,8 @@ STEP SEMANTICS:
   evidence continuity is not guaranteed, and prior accepted semantic results are not
   automatically projected. Reuse still-applicable evidence without needless reacquisition.
 - Prefer deriving, ranking or summarizing results within an evidence-acquiring stage
-  when sufficient. Reasoning placement is a quality preference; do not add a runtime
-  step solely to reason over sufficient evidence or reacquire it without need.
+  when they serve that same outcome. Reasoning placement is a quality preference;
+  do not add a runtime step solely to reason over sufficient evidence or reacquire it without need.
 - For answers requiring current runtime facts, propose observation steps.
   Capability descriptions, memory and background are not evidence of those facts. Prefer
   direct tools, including those that already perform needed discovery; add preliminary
