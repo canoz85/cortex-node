@@ -5,7 +5,7 @@ from itertools import islice
 
 MAX_CURRENT_ATTEMPT_RECORDS = 32
 MAX_VALUE_CHARS = 2048
-# Shared across arguments, message, data, and artifacts of all visible records.
+# Serialized evidence payload, including record metadata and display markers.
 PAYLOAD_CHARS = 96000
 
 
@@ -13,19 +13,10 @@ def _size(value):
     return len(json.dumps(value, ensure_ascii=True, separators=(",", ":")))
 
 
-def fits_display_budget(observation, budget):
-    """Measure the same JSON emitted in the prompt, stopping once it cannot fit."""
-    for chunk in json.JSONEncoder(ensure_ascii=True, separators=(",", ":")).iterencode(observation):
-        budget -= len(chunk)
-        if budget < 0:
-            return False
-    return True
-
-
 def compact_value(value, budget):
     """Keep small JSON values verbatim. Nest previews at their original field paths."""
     if isinstance(value, str):
-        if len(value) <= 512 and _size(value) <= budget:
+        if _size(value) <= budget:
             return value
         preview = value[:192]
         marker = {"display_compacted": True, "type": "string", "captured_chars": len(value)}

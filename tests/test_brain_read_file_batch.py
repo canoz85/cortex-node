@@ -377,7 +377,7 @@ def test_actual_read_file_batch_preserves_missing_file_and_later_success(tmp_pat
     assert decision.decision_type == Decision.DISPATCH_BRAIN
 
 
-def test_final_batch_member_is_fresh_only_on_its_delivery_dispatch():
+def test_batch_members_remain_accessible_after_delivery():
     state, decision = accepted_first(2)
     for _ in range(2):
         result = result_for(decision.pending_tool_request).model_copy(update={"data": "x" * 700})
@@ -389,7 +389,7 @@ def test_final_batch_member_is_fresh_only_on_its_delivery_dispatch():
     context = build_brain_input({"execution_state": state, "controller_decision": decision})
     message, = _build_step_progress_messages(brain_input=context)
     first, second = json.loads(message.content.split("\n", 1)[1])["current_attempts"]
-    assert first["evidence"]["display_compacted"]
+    assert first["evidence"] == result.data
     assert second["evidence"] == result.data
     assert build_brain_input({"execution_state": state}).last_tool_result is None
 

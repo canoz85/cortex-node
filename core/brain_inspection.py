@@ -112,14 +112,17 @@ class EvidenceInspection:
                 continue
             heading, encoded = message.content.split("\n", 1)
             payload = json.loads(encoded)
+            visible_refs = set()
             for group in ("current_attempts", "prior_facts", "prior_failures"):
                 for item in payload[group]:
                     ref = item.get("evidence_ref")
                     if ref in self._display_refs:
                         bound = self._display_refs[ref]
                         item["evidence_ref"] = bound
+                        visible_refs.add(bound)
                         self._paths[bound] = [entry["path"] for entry in item.get("inspectable", [])]
-            messages[index] = message.model_copy(update={"content": heading + "\n" + json.dumps(payload, ensure_ascii=True)})
+            self._records = {ref: record for ref, record in self._records.items() if ref in visible_refs}
+            messages[index] = message.model_copy(update={"content": heading + "\n" + json.dumps(payload, ensure_ascii=True, separators=(",", ":"))})
 
     def inspect(self, arguments):
         if self.rounds >= MAX_INSPECTION_ROUNDS:
