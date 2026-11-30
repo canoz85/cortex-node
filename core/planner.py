@@ -91,7 +91,9 @@ STEP SEMANTICS:
   summarization or substitution. Supporting discovery candidates are evidence,
   not automatically the answer. "List the files in the workspace root" (including
   grouping by file type) is exact_enumeration. "Find the Snake UI implementation"
-  is semantic even when discovery returns many candidate filenames.
+  is semantic even when discovery returns many candidate filenames. Reading a complete
+  document as evidence for analysis is not exact_enumeration: normally combine the
+  read and analysis in one semantic step.
 - Dependencies express prerequisites: a step is ready after its dependencies finish
   and may need their evidence. Brain receives bounded prior tool evidence; complete
   evidence continuity is not guaranteed, and prior accepted semantic results are not

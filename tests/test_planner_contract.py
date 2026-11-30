@@ -137,6 +137,13 @@ def test_deliverable_schema_is_required_minimal_and_semantic():
     assert "Supporting discovery candidates are evidence" in PLANNER_SYSTEM_PROMPT
 
 
+def test_document_analysis_guidance_distinguishes_evidence_from_enumeration():
+    # Verify prompt guidance, not a model's adherence to it.
+    prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
+    assert "Reading a complete document as evidence for analysis is not exact_enumeration" in prompt
+    assert "normally combine the read and analysis in one semantic step" in prompt
+
+
 @pytest.mark.parametrize("kind", [None, "exact", "", True, 1, {}, []])
 def test_invalid_deliverable_kind_is_rejected(kind):
     with pytest.raises(ValueError):
