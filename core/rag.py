@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from langchain_ollama import OllamaEmbeddings
+from ollama import Client as OllamaClient
 
 
 DEFAULT_CHUNK_SIZE = 1200
@@ -17,6 +17,48 @@ DEFAULT_TOP_K = 4
 
 TEXT_EXTENSIONS = {".md", ".json"}
 IGNORED_DIRS = {".git", ".venv", ".vscode", "__pycache__", "node_modules"}
+QWEN_RETRIEVAL_INSTRUCTION = (
+    "Given a technical question, retrieve passages that contain evidence relevant to answering the question."
+)
+
+
+class _OllamaEmbeddings:
+    def __init__(self, model: str) -> None:
+        self.model = model
+        self._client = OllamaClient()
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._client.embed(model=self.model, input=texts, truncate=False).embeddings
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]
+
+
+def _format_embedding_input(model: str, text: str, *, query: bool) -> str:
+    if model.split(":", 1)[0] == "qwen3-embedding":
+        if query:
+            return f"Instruct: {QWEN_RETRIEVAL_INSTRUCTION}\nQuery:{text}"
+        return text
+    prefix = "search_query" if query else "search_document"
+    return f"{prefix}: {text}"
+
+
+def _validate_vectors(
+    vectors: list[list[float]], expected_count: int, *, dimension: int | None = None
+) -> int:
+    if len(vectors) != expected_count or not vectors:
+        raise ValueError("Embedding count does not match input count")
+    for vector in vectors:
+        if dimension is None:
+            dimension = len(vector)
+        if not dimension or len(vector) != dimension:
+            raise ValueError("Embedding dimensions do not match")
+        if not all(math.isfinite(value) for value in vector):
+            raise ValueError("Embedding contains non-finite values")
+        norm = math.hypot(*vector)
+        if not math.isfinite(norm) or norm == 0:
+            raise ValueError("Embedding has an invalid norm")
+    return dimension
 
 
 @dataclass(slots=True)
@@ -133,18 +175,36 @@ class WorkspaceRAG:
         top_k: int = DEFAULT_TOP_K,
     ) -> None:
         self.knowledge_dir = Path(knowledge_dir).resolve()
-        self.embed_model = embed_model
+        self._embed_model = embed_model
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.top_k = top_k
-        self._embeddings: OllamaEmbeddings | None = None
+        self._embeddings: _OllamaEmbeddings | None = None
         self._chunks: list[RagChunk] = []
         self._search_cache: dict[tuple[str, int], list[RagMatch]] = {}
+        self._embedding_dimension: int | None = None
+        self._needs_refresh = False
         self.refresh()
 
-    def _get_embeddings(self) -> OllamaEmbeddings:
+    @property
+    def embed_model(self) -> str:
+        return self._embed_model
+
+    @embed_model.setter
+    def embed_model(self, model: str) -> None:
+        if model == self._embed_model:
+            return
+        self._embed_model = model
+        self._embeddings = None
+        self._embedding_dimension = None
+        self._search_cache.clear()
+        for chunk in self._chunks:
+            chunk.embedding = None
+        self._needs_refresh = True
+
+    def _get_embeddings(self) -> _OllamaEmbeddings:
         if self._embeddings is None:
-            self._embeddings = OllamaEmbeddings(model=self.embed_model, validate_model_on_init=False)
+            self._embeddings = _OllamaEmbeddings(model=self.embed_model)
         return self._embeddings
 
     def _iter_source_files(self) -> Iterable[Path]:
@@ -187,6 +247,8 @@ class WorkspaceRAG:
     def refresh(self) -> int:
         self._chunks = self._build_chunks()
         self._search_cache.clear()
+        self._embedding_dimension = None
+        self._needs_refresh = False
         if not self._chunks:
             return 0
 
@@ -200,13 +262,20 @@ class WorkspaceRAG:
             # Generate document embeddings in batches.
             for i in range(0, len(texts), batch_size):
                 batch = texts[i:i + batch_size]
-                vectors.extend(client.embed_documents(batch))
+                batch_vectors = client.embed_documents(
+                    [_format_embedding_input(self.embed_model, text, query=False) for text in batch]
+                )
+                self._embedding_dimension = _validate_vectors(
+                    batch_vectors, len(batch), dimension=self._embedding_dimension
+                )
+                vectors.extend(batch_vectors)
 
             for chunk, vector in zip(self._chunks, vectors, strict=True):
                 chunk.embedding = list(vector)
 
         except Exception as exc:
             print(f"[RAG] Document embedding failed: {exc}")
+            self._embedding_dimension = None
             for chunk in self._chunks:
                 chunk.embedding = None
 
@@ -226,6 +295,8 @@ class WorkspaceRAG:
         return overlap / math.sqrt(sum(value * value for value in query_counts.values()))
 
     def search(self, query: str, top_k: int | None = None) -> list[RagMatch]:
+        if self._needs_refresh:
+            self.refresh()
         if not self._chunks:
             return []
 
@@ -241,7 +312,10 @@ class WorkspaceRAG:
 
         matches: list[RagMatch] = []
         try:
-            query_embedding = list(self._get_embeddings().embed_query(query_text))
+            query_embedding = list(self._get_embeddings().embed_query(
+                _format_embedding_input(self.embed_model, query_text, query=True)
+            ))
+            _validate_vectors([query_embedding], 1, dimension=self._embedding_dimension)
             for chunk in self._chunks:
                 if not chunk.embedding:
                     continue
