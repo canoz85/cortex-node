@@ -166,11 +166,7 @@ def extract_node_update(
             and planning_request.attempt < planning_request.max_attempts
         ):
             planner_failure_retryable = True
-            planner_retry_detail = (
-                "retrying router"
-                if planner_result.message.startswith("Planner router failed")
-                else f"retry {planning_request.attempt + 1}/{planning_request.max_attempts}"
-            )
+            planner_retry_detail = f"retry {planning_request.attempt + 1}/{planning_request.max_attempts}"
         if (
             controller_decision.reason == "Plan accepted."
             and controller_decision.accepted_plan is not None

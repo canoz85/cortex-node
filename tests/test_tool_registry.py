@@ -12,7 +12,7 @@ from core.protocol.models import (
     ControllerInput, ExecutionContext, ExecutionCursor, ExecutionIdentity, PlanningCapabilities,
 )
 from test_brain_outcomes import FakeModel, brain_input
-from test_planner_service import FakeProvider, FakeRouter
+from test_planner_service import FakeProvider
 from tools.registry import (
     TOOL_DEFINITIONS, ToolDefinition, ToolEntry, ToolRegistry,
     build_tool_registry, default_enabled_tools,
@@ -99,7 +99,7 @@ def test_planner_projects_controller_authorization_not_registered_inventory():
     provider = FakeProvider({"result": "PLAN_PROPOSED", "objective": "Read", "steps": [
         {"step_id": "read", "title": "Read", "description": "Read the file", "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": []},
     ], "message": ""})
-    planner = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS)
+    planner = PlannerService(provider=provider)
     result = planner.run(decision.planning_request)
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert result.proposed_plan.available_tools == ("read_file",)

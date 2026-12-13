@@ -68,22 +68,17 @@ def test_system_policy_exposes_only_semantic_proposal_outcomes():
     assert "For the three non-plan outcomes, steps must be empty" in prompt
 
 
-@pytest.mark.parametrize("semantic_result", [
-    "establish the literal Planner and Brain defaults",
-    "reconstruct its chronology",
-    "infer the likely root cause",
-    "identify inconsistencies",
-])
-def test_system_prompt_preserves_local_interpretation_within_one_outcome(semantic_result):
-    # Prompt coverage, not a claim about live model adherence.
-    assert semantic_result in PLANNER_SYSTEM_PROMPT
-    assert "local interpretation may stay in the same step" in PLANNER_SYSTEM_PROMPT
-    assert "serve one outcome" in PLANNER_SYSTEM_PROMPT
+def test_system_prompt_prefers_one_semantic_outcome_with_adaptive_evidence():
+    prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
+    assert "Default to one semantic step" in prompt
+    assert "Combine evidence acquisition and interpretation for the same outcome" in prompt
+    assert "alternative authorized tools" in prompt
+    assert "Brain can request replanning" in prompt
 
 
 def test_system_prompt_bounds_step_contracts_without_mandatory_labels():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
-    assert "one coherent, independently completable outcome" in prompt
+    assert "one independently completable outcome" in prompt
     assert "When materially useful" in prompt
     assert "necessary evidence, a recognizable completion condition, and important scope boundaries" in prompt
     assert "Prefer concise prose; do not mechanically add" in prompt
@@ -92,11 +87,8 @@ def test_system_prompt_bounds_step_contracts_without_mandatory_labels():
 
 def test_system_prompt_separates_decisions_without_forcing_extra_steps():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
-    assert "Do not absorb a separate cross-source decision, recommendation or policy choice" in prompt
-    assert "without splitting every observation or inference into a separate step" in prompt
-    assert "when they serve that same outcome" in prompt
-    assert "do not add a runtime step solely to reason over sufficient evidence" in prompt
-    assert "both the evidence to acquire" not in prompt
+    assert "Split only for distinct outcomes or necessary dependencies" in prompt
+    assert "Leave speculative follow-up work unplanned" in prompt
 
 
 @pytest.mark.parametrize("payload", [

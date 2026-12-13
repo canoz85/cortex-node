@@ -4,9 +4,7 @@ from pathlib import Path
 import pytest
 
 from core.finalizer import Finalizer as FinalizerService
-from core.graph_constants import MUTATING_TOOLS
 from core.planner import PlannerService
-from core.planner import PlannerRoute
 from core.protocol.controller import CortexController
 from core.protocol.enums import (
     BrainOutcome,
@@ -80,13 +78,6 @@ def controller_input(state, result=None) -> ControllerInput:
     )
 
 
-
-class FakePlannerRouter:
-    def __init__(self, route: str = "action"):
-        self.route_value = route
-
-    def route(self, user_request: str):
-        return PlannerRoute(route=self.route_value)
 
 class AuthorizationTrace:
     def __init__(self):
@@ -301,12 +292,12 @@ def test_planner_route_capabilities_gate_brain_tool_execution(route, tool_name, 
             class Provider:
 
                 def generate(self, _messages):
-                    return {"result": "PLAN_PROPOSED", "objective": "Inspect repository",
+                    return {"route": route, "result": "PLAN_PROPOSED", "objective": "Inspect repository",
                         "steps": [{"step_id": "inspect", "title": "Inspect",
                                    "description": "Inspect repository",
                                    "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": []}]}
 
-            return PlannerService(provider=Provider(), router=FakePlannerRouter(route), mutating_tools=MUTATING_TOOLS).run(request)
+            return PlannerService(provider=Provider()).run(request)
 
     class RequestingBrain:
         def run(self, _input):

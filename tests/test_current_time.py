@@ -18,7 +18,7 @@ from core.protocol.enums import BrainOutcomeKind, PlannerOutcome
 from core.protocol.models import ExecutionContext, PlanningCapabilities, ToolRequest
 from core.runtime.tool_result_integration import SerializedToolRuntimePort
 from test_brain_outcomes import FakeModel, brain_input
-from test_planner_service import FakeProvider, FakeRouter, planner_input
+from test_planner_service import FakeProvider, planner_input
 from tools import info_ops
 from tools.registry import ToolRegistry, get_tool_argument_schema, planning_capability_projection
 
@@ -201,7 +201,7 @@ def test_elapsed_request_reaches_planner_card_and_brain_native_call(current_time
     request = planner_input(context=ExecutionContext(user_request=question)).model_copy(update={
         "capabilities": PlanningCapabilities(available_tools=("current_time",)),
     })
-    planned = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=set()).run(request)
+    planned = PlannerService(provider=provider).run(request)
     assert planned.outcome == PlannerOutcome.EXECUTION_PLAN
     card, = planning_capability_projection(("current_time",))
     assert json.dumps(card, ensure_ascii=False, separators=(",", ":")) in provider.messages[0][0].content

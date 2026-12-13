@@ -13,10 +13,8 @@ from core.planner import PlannerMessage, PlannerService
 from core.planner_contract import PlannerInvalidOutputError, PlannerProposal
 from core.planner_limits import MAX_PLANNER_GENERATION_TOKENS, PLANNER_LENGTH_DIAGNOSTIC
 from core.planner_provider import LangChainPlannerProvider, _extract_planner_proposal
-from core.planner_routing import LangChainPlannerRouter
 from core.protocol.enums import ControllerDecisionType as Decision, PlannerOutcome, PlanningFailureCategory
 from test_controller_planning import authorize, controller, result_input
-from test_planner_service import FakeRouter
 
 
 PROPOSAL = {
@@ -51,10 +49,9 @@ def scripted_model(*responses):
     return model, requests
 
 
-def test_budget_reaches_serialized_ollama_options_and_keeps_router_and_brain_configuration():
+def test_budget_reaches_serialized_ollama_options_and_keeps_shared_model_and_brain_configuration():
     model, requests = scripted_model(
         response(json.dumps(PROPOSAL), "stop", MAX_PLANNER_GENERATION_TOKENS // 3),
-        response('{"route":"info"}', "stop", 10),
     )
     original = model.model_dump()
     brain_model = _default_chat_model_factory("brain-model", 0)
@@ -67,8 +64,7 @@ def test_budget_reaches_serialized_ollama_options_and_keeps_router_and_brain_con
     assert "tools" not in requests[0] and isinstance(requests[0]["format"], dict)
     assert provider.planner_llm is not model
     assert model.model_dump() == original
-    assert LangChainPlannerRouter(router_llm=model).route("Inspect").route == "info"
-    assert requests[1]["options"] == {"temperature": 0.0}
+    assert len(requests) == 1
     assert brain_model._chat_params([HumanMessage(content="Inspect")]) == brain_before
     assert brain_model.num_predict is None
 
@@ -100,9 +96,7 @@ def test_length_then_second_attempt_uses_only_controller_budget_and_logs_attempt
     )
     ctrl = controller()
     dispatch, request = authorize(ctrl)
-    router = FakeRouter("info")
-    planner = PlannerService(provider=LangChainPlannerProvider(planner_llm=model), router=router,
-                             mutating_tools={"write_file"})
+    planner = PlannerService(provider=LangChainPlannerProvider(planner_llm=model))
     first = planner.run(request)
     assert first.failure_category == PlanningFailureCategory.INVALID_OUTPUT
     assert first.proposed_plan is None and len(requests) == 1
@@ -122,7 +116,7 @@ def test_length_then_second_attempt_uses_only_controller_budget_and_logs_attempt
         assert second.failure_category == PlanningFailureCategory.INVALID_OUTPUT
         assert accepted.decision_type == Decision.TERMINATE
         assert accepted.reason == "planning_retry_exhausted"
-    assert len(requests) == 2 and len(router.calls) == 1
+    assert len(requests) == 2
     assert requests[0]["format"] == requests[1]["format"]
     assert all(r["options"]["num_predict"] == MAX_PLANNER_GENERATION_TOKENS for r in requests)
     prompt = requests[0]["messages"][0]["content"]

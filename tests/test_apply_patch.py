@@ -25,7 +25,7 @@ from core.runtime.execution_driver import ExecutionDriver
 from core.runtime.tool_result_integration import SerializedToolRuntimePort, integrate_tool_result
 from test_brain_outcomes import FakeModel
 from test_execution_driver import controller_input, initial_state, FinalizerService
-from test_planner_service import FakeProvider, FakeRouter
+from test_planner_service import FakeProvider
 from tools.file_ops import get_file_tools
 from tools.registry import (ToolRegistry, build_tool_registry, default_enabled_tools,
                             get_tool_argument_schema, get_tool_definition, planning_capability_projection)
@@ -263,7 +263,7 @@ def test_route_authorization_native_binding_execution_and_provenance(tmp_path, r
     proposal = {"result": "PLAN_PROPOSED", "objective": "Update source", "message": "", "steps": [
         {"step_id": "inspect", "title": "Inspect and update", "description": "Read and update the known source text",
          "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": []}]}
-    planner = PlannerService(provider=FakeProvider(proposal), router=FakeRouter(route), mutating_tools=MUTATING_TOOLS)
+    planner = PlannerService(provider=FakeProvider({**proposal, "route": route}))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools), agent_system_prompt="Execute step")
     controller = CortexController(20, planning_capabilities=PlanningCapabilities(available_tools=tuple(sorted(registry.names))))
     driver = ExecutionDriver(coordinator=ControllerCoordinator(controller), planner=planner, brain=brain,

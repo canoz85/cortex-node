@@ -440,7 +440,7 @@ def tui_session_status(settings: dict, session: ApplicationSession | None) -> li
     """Allowlisted display metadata only; never serialize configuration or history."""
     rows = [('Provider', 'Ollama')]
     for label, key in (('Brain / Finalizer model', 'model'),
-                       ('Planner / router model', 'model_planner'),
+                       ('Planner model', 'model_planner'),
                        ('Embedding model', 'embedding_model')):
         if settings.get(key):
             rows.append((label, settings[key]))

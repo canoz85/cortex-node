@@ -381,14 +381,14 @@ def test_retryable_planner_failure_updates_status_without_permanent_block():
         planner_result=PlannerResult(
             outcome=PlannerOutcome.FAILED, request_id="attempt-1",
             failure_category="PROVIDER_FAILURE",
-            message="Planner router failed (OutputParserException)",
+            message="Planner provider failed (OutputParserException)",
         ),
         planner_failure_retryable=True,
-        planner_retry_detail="retrying router",
+        planner_retry_detail="retry 2/2",
     ))
     status.stop()
     output = stream.getvalue()
-    assert "retrying router" in output
+    assert "retry 2/2" in output
     assert "[planner:failed]" not in output
 
 
@@ -397,7 +397,7 @@ def test_exhausted_planner_failure_still_renders_permanently(capsys):
         from_node="planner", to_node="controller",
         planner_result=PlannerResult(
             outcome=PlannerOutcome.FAILED, request_id="attempt-2",
-            failure_category="PROVIDER_FAILURE", message="Planner router failed",
+            failure_category="PROVIDER_FAILURE", message="Planner provider failed",
         ),
     ))
     assert "[planner:failed]" in capsys.readouterr().out

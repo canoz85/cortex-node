@@ -15,11 +15,10 @@ from core.graph import (
     _build_tools, _default_chat_model_factory, _default_rag_factory,
     _default_tool_list_factory,
 )
-from core.graph_constants import MAX_REASONING_STEPS, MUTATING_TOOLS
+from core.graph_constants import MAX_REASONING_STEPS
 from core.graph_planner import create_planner_node
 from core.planner import PlannerService
 from core.planner_provider import LangChainPlannerProvider
-from core.planner_routing import LangChainPlannerRouter
 from core.protocol.bridge import build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import ControllerDecisionType, PlannerOutcome, PlanningFailureCategory
@@ -32,9 +31,7 @@ def assert_live_provider(service):
     """Check production components without inspecting private HTTP internals."""
     assert type(service) is PlannerService, "Live harness requires production PlannerService"
     assert type(service.provider) is LangChainPlannerProvider, "Fake Planner provider"
-    assert type(service.router) is LangChainPlannerRouter, "Fake Planner Router"
-    for model in (service.provider.planner_llm, service.router.router_llm):
-        assert type(model) is ChatOllama, "Live harness requires configured production ChatOllama"
+    assert type(service.provider.planner_llm) is ChatOllama, "Live harness requires configured production ChatOllama"
 
 
 def _outcome_name(result):
@@ -170,7 +167,6 @@ def test_planner_stability_live(tmp_path, monkeypatch, request):
     llm = _default_chat_model_factory(settings["model_planner"], 0)
     service = PlannerService(
         provider=LangChainPlannerProvider(planner_llm=llm),
-        router=LangChainPlannerRouter(router_llm=llm), mutating_tools=MUTATING_TOOLS,
     )
     assert_live_provider(service)
     planner_node = create_planner_node(

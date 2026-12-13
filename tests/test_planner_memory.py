@@ -15,7 +15,6 @@ from core.planner import planning_request_context
 from core.planner import PlannerService
 from core.planner_contract import PlannerProposal, PlannerProposalResultType
 from core.planner_memory import PlannerMemoryLimits, project_planner_memory
-from core.planner import PlannerRoute
 from core.protocol.models import PlannerMemoryContext
 from core.protocol.bridge import build_brain_input, build_controller_input
 from core.protocol.enums import (
@@ -216,7 +215,6 @@ def test_projection_does_not_enter_brain_or_finalizer_context():
 
 
 def test_authorized_memory_is_projected_in_one_scripted_provider_exchange():
-    route = "conversation"
     state, request = authorized_state()
     worker_request = request.model_copy(update={
         "context": request.context.model_copy(update={
@@ -224,18 +222,7 @@ def test_authorized_memory_is_projected_in_one_scripted_provider_exchange():
         }),
     })
 
-    class FakePlannerRouter:
-        def __init__(self, route: str = "action"):
-            self.route_value = route
-            self.calls = 0
-
-        def route(self, user_request: str):
-            self.calls += 1
-            return PlannerRoute(route=self.route_value)
-        
-
     class Provider:
-        routes = 0
         generations = 0
         messages = None
 
@@ -249,10 +236,9 @@ def test_authorized_memory_is_projected_in_one_scripted_provider_exchange():
             )
 
     provider = Provider()
-    router = FakePlannerRouter(route)
-    service = PlannerService(provider=provider, router=router, mutating_tools=set())
+    service = PlannerService(provider=provider)
     service.run(worker_request)
-    assert router.calls == provider.generations == 1
+    assert provider.generations == 1
     assert provider.messages[-1].role == "human"
     assert provider.messages[-1].content == "Use long answers instead"
     context_message = provider.messages[-2].content

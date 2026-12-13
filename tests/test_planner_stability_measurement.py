@@ -87,9 +87,8 @@ def test_repeated_observations_preserve_controller_retry_and_stop_before_workers
 
 
 def test_live_guard_rejects_fake_provider_and_model():
-    model = harness._default_chat_model_factory("gpt-oss:20b", 0)
     service = harness.PlannerService(
-        provider=SimpleNamespace(), router=harness.LangChainPlannerRouter(router_llm=model), mutating_tools=set(),
+        provider=SimpleNamespace(),
     )
     with pytest.raises(AssertionError, match="Fake Planner provider"):
         harness.assert_live_provider(service)

@@ -41,6 +41,9 @@ class PlannerProposal(BaseModel):
     """One strict schema envelope with four explicit result variants."""
     model_config = ConfigDict(frozen=True, extra="forbid")
     result: PlannerProposalResultType
+    route: Literal["conversation", "info", "action", "clarify"] | None = Field(
+        default=None, description="Use action only for user-requested effects. Unmarked plans are read-only.",
+    )
     objective: str = ""
     steps: tuple[ProposedStep, ...] = ()
     message: str = Field(

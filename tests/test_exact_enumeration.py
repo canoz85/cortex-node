@@ -31,7 +31,7 @@ from core.tool_output import normalize_tool_output
 from test_brain_outcomes import SequenceModel, brain_input, controller_input, native_action
 from test_execution_driver import controller_input as state_input, initial_state
 from test_finalizer_rendering import Model
-from test_planner_service import FakeProvider, FakeRouter, planner_input
+from test_planner_service import FakeProvider, planner_input
 from tools.discovery_ops import get_discovery_tools
 from tools.file_ops import get_file_tools
 from tools.registry import ExactCollectionOutput, ToolDefinition, get_tool_definition, planning_capability_projection
@@ -296,8 +296,8 @@ def make_driver(tmp_path, request, kind, actions, summary, *, final_model=None):
 
     model = SequenceModel(*(native_action(name, args) for name, args in actions),
                           native_action("brain_step_completed", {"message": summary}))
-    planner = PlannerService(provider=FakeProvider(proposal(kind, request, actions[0][0])),
-                             router=FakeRouter("action"), mutating_tools={"write_file"})
+    plan = proposal(kind, request, actions[0][0])
+    planner = PlannerService(provider=FakeProvider({**plan, "route": "action"}))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools),
                          agent_system_prompt="Execute the active step.")
     runtime = SerializedToolRuntimePort(tools, observe=observe)

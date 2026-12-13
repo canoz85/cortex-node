@@ -28,10 +28,10 @@ from core.protocol.models import (
 )
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 
 VALID = {
+    "route": "action",
     "result": "PLAN_PROPOSED",
     "objective": "Inspect then write",
     "steps": [
@@ -96,25 +96,6 @@ def planner_input(**updates):
     )
 
 
-class FakeRouter:
-    def __init__(
-        self,
-        route: str = "action",
-        *,
-        error: Exception | None = None,
-    ):
-        self.route_value = route
-        self.error = error
-        self.calls = []
-
-    def route(self, user_request: str):
-        self.calls.append(user_request)
-        if self.error is not None:
-            raise self.error
-
-        return SimpleNamespace(route=self.route_value)
-
-
 class FakeProvider:
     def __init__(
         self,
@@ -138,20 +119,8 @@ class FakeProvider:
         return self.content
 
 
-def service(
-    provider,
-    *,
-    route: str = "action",
-    route_error: Exception | None = None,
-):
-    return PlannerService(
-        provider=provider,
-        router=FakeRouter(
-            route=route,
-            error=route_error,
-        ),
-        mutating_tools={"write_file"},
-    )
+def service(provider):
+    return PlannerService(provider=provider)
 
 
 def test_valid_dependent_plan():
@@ -172,7 +141,7 @@ def test_valid_dependent_plan():
     assert "smallest sufficient plan" in provider.messages[0][0].content
 
 
-def test_preserved_clarification_route_skips_router_and_plans_original_request():
+def test_preserved_clarification_route_plans_original_request():
     provider = FakeProvider({
         "result": "PLAN_PROPOSED",
         "objective": "Read and summarize README.md",
@@ -184,11 +153,8 @@ def test_preserved_clarification_route_skips_router_and_plans_original_request()
             "dependencies": [],
         }],
     })
-    router = FakeRouter(error=AssertionError("clarification must not be rerouted"))
     planner = PlannerService(
         provider=provider,
-        router=router,
-        mutating_tools={"write_file"},
     )
     request = planner_input(
         planner_route="info",
@@ -202,7 +168,6 @@ def test_preserved_clarification_route_skips_router_and_plans_original_request()
 
     result = planner.run(request)
 
-    assert router.calls == []
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert result.planner_route == "info"
     assert result.proposed_plan.steps[0].primary_tool == "read_file"
@@ -218,10 +183,10 @@ def test_preserved_clarification_route_skips_router_and_plans_original_request()
     assert "Controller defines the capability ceiling and explicit restrictions" in provider.messages[0][0].content
 
 
-def test_new_request_and_existing_replan_still_route_normally():
-    router = FakeRouter(route="action")
+def test_new_request_and_replan_each_generate_once():
+    provider = FakeProvider()
     planner = PlannerService(
-        provider=FakeProvider(), router=router, mutating_tools={"write_file"},
+        provider=provider,
     )
 
     planner.run(planner_input())
@@ -232,7 +197,7 @@ def test_new_request_and_existing_replan_still_route_normally():
     )
     planner.run(planner_input(active_plan=base))
 
-    assert router.calls == ["create a file", "create a file"]
+    assert len(provider.messages) == 2
     assert [call[-1].content for call in planner.provider.messages] == [
         "create a file",
         "create a file",
@@ -264,7 +229,7 @@ def test_info_planner_prompt_and_validation_use_one_authorized_tool_set():
     })
 
     request = planner_input()
-    result = service(provider, route="info").run(request)
+    result = service(provider).run(request.model_copy(update={"planner_route": "info"}))
 
     prompt_tools = _planner_facing_tools(provider)
     assert "write_file" not in prompt_tools
@@ -286,7 +251,7 @@ def test_info_planner_cannot_validate_tool_outside_authorized_set():
         }],
     })
 
-    result = service(provider, route="info").run(planner_input())
+    result = service(provider).run(planner_input(planner_route="info"))
 
     prompt_tools = _planner_facing_tools(provider)
     assert "write_file" not in prompt_tools
@@ -304,7 +269,7 @@ def test_empty_authorized_set_is_consistent_and_can_return_unplannable():
         "capabilities": PlanningCapabilities(available_tools=("write_file",)),
     })
 
-    result = service(provider, route="info").run(request)
+    result = service(provider).run(request.model_copy(update={"planner_route": "info"}))
 
     assert _planner_facing_tools(provider) == set()
     assert result.outcome == PlannerOutcome.FAILED
@@ -323,7 +288,7 @@ def test_unexposed_specialized_runtime_state_fails_without_workspace_fallback():
         "capabilities": PlanningCapabilities(available_tools=("list_files", "find_files", "read_file")),
     })
 
-    result = service(provider, route="info").run(request)
+    result = service(provider).run(request)
 
     assert result.outcome == PlannerOutcome.FAILED
     assert result.failure_category == PlanningFailureCategory.UNPLANNABLE
@@ -344,7 +309,7 @@ def test_legitimate_workspace_discovery_remains_plannable():
         user_request="List files in the workspace root", role=WorkerRole.PLANNER,
     ))
 
-    result = service(provider, route="info").run(request)
+    result = service(provider).run(request)
 
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert result.proposed_plan.steps[0].primary_tool == "list_files"
@@ -359,7 +324,7 @@ def test_relative_range_plan_grounds_current_time_before_dependent_query():
         user_request="Show transactions from the last 6 months", role=WorkerRole.PLANNER,
     )).model_copy(update={"capabilities": PlanningCapabilities(available_tools=("current_time", "sql_query"))})
 
-    result = service(provider, route="info").run(request)
+    result = service(provider).run(request)
 
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert [step.primary_tool for step in result.proposed_plan.steps] == ["current_time", "sql_query"]
@@ -398,11 +363,8 @@ def test_knowledge_and_uncertain_requests_do_not_enable_ambient_rag():
 
         retrieval_calls = []
 
-        service(
-            provider,
-            route=route,
-        ).run(
-            request,
+        service(provider).run(
+            request.model_copy(update={"planner_route": route}),
             retrieve=lambda query: (
                 retrieval_calls.append(query)
                 or ("architecture context",)
@@ -465,11 +427,8 @@ def test_revise_skips_ambient_retrieval_on_all_routes(route):
     provider = FakeProvider(VALID)
     retrieval_calls = []
 
-    service(
-        provider,
-        route=route,
-    ).run(
-        request,
+    service(provider).run(
+        request.model_copy(update={"planner_route": route}),
         retrieve=lambda query: (
             retrieval_calls.append(query)
             or ("revision knowledge",)
@@ -652,7 +611,6 @@ def test_explicit_result_variants(
 ):
     result = service(
         FakeProvider(payload),
-        route="conversation",
     ).run(
         planner_input()
     )
@@ -792,11 +750,8 @@ def test_comfy_guidance_requires_action_route_authorization_and_relevant_request
         }
     )
 
-    service(
-        ordinary,
-        route="info",
-    ).run(
-        ordinary_request
+    service(ordinary).run(
+        ordinary_request.model_copy(update={"planner_route": "info"})
     )
 
     assert (
@@ -816,11 +771,8 @@ def test_comfy_guidance_requires_action_route_authorization_and_relevant_request
         }
     )
 
-    service(
-        image,
-        route="action",
-    ).run(
-        image_request
+    service(image).run(
+        image_request.model_copy(update={"planner_route": "action"})
     )
 
     prompt = image.messages[0][0].content
@@ -862,11 +814,8 @@ def test_comfy_guidance_requires_action_route_authorization_and_relevant_request
         }
     )
 
-    service(
-        unrelated_action,
-        route="action",
-    ).run(
-        unrelated_request
+    service(unrelated_action).run(
+        unrelated_request.model_copy(update={"planner_route": "action"})
     )
 
     assert (
@@ -891,7 +840,6 @@ class Block(importlib.abc.MetaPathFinder):
             "ollama",
             "core.graph",
             "core.planner_provider",
-            "core.planner_routing",
         )):
             raise AssertionError(fullname)
 
@@ -945,7 +893,7 @@ def test_runtime_discovery_bypasses_ambient_retrieval_with_scripted_provider(use
     })
     def unexpected_retrieval(_query):
         raise AssertionError("Live workspace discovery must not query ambient retrieval")
-    result = service(provider, route="info").run(request, retrieve=unexpected_retrieval)
+    result = service(provider).run(request, retrieve=unexpected_retrieval)
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert result.proposed_plan.steps[0].primary_tool == tool_name
     assert result.planner_route == "info"

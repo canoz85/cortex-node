@@ -1,91 +1,83 @@
-from types import SimpleNamespace
+"""Intent and execution authority in a single Planner proposal."""
 
 import pytest
-from pydantic import ValidationError
 
-from core.planner_routing import (
-    RouterDecisionSchema,
-    LangChainPlannerRouter,
-)
-
-
-class RouterLLM:
-    def __init__(self, *, route=None, error=None, parsing_error=None):
-        self.route = route
-        self.error = error
-        self.parsing_error = parsing_error
-
-    def with_structured_output(
-        self,
-        schema,
-        method="json_schema",
-        include_raw=False,
-    ):
-        assert schema is RouterDecisionSchema
-        assert method == "json_schema"
-        assert include_raw
-
-        def invoke(messages):
-            if self.error is not None:
-                raise self.error
-
-            parsed = (
-                RouterDecisionSchema(route=self.route)
-                if self.route is not None and self.parsing_error is None
-                else None
-            )
-
-            if include_raw:
-                return {
-                    "raw": SimpleNamespace(content="router output"),
-                    "parsed": parsed,
-                    "parsing_error": self.parsing_error,
-                }
-
-            return parsed
-
-        return SimpleNamespace(invoke=invoke)
+from core.planner import PlannerService
+from core.protocol.enums import PlannerOutcome, PlanningFailureCategory
+from core.protocol.models import ExecutionPlan, ExecutionStep, PlanningCapabilities
+from test_planner_service import FakeProvider, planner_input
 
 
-@pytest.mark.parametrize(
-    ("user_text", "route"),
-    [
-        ("hello", "conversation"),
-        ("list files", "info"),
-        ("write a file", "action"),
-        ("which target", "clarify"),
-    ],
-)
-def test_supported_route_transport_with_scripted_provider(user_text, route):
-    decision = LangChainPlannerRouter(router_llm=RouterLLM(route=route)).route(user_text)
-
-    assert decision.route == route
+def plan(tool="read_file", **fields):
+    return {
+        "result": "PLAN_PROPOSED",
+        "steps": [{
+            "step_id": "note", "title": "Process the note",
+            "description": "Complete the requested work on the note.",
+            "deliverable_kind": "semantic", "primary_tool": tool,
+        }],
+        **fields,
+    }
 
 
+@pytest.mark.parametrize("route", [None, "info", "conversation", "clarify"])
+def test_only_action_intent_allows_effects(route):
+    provider = FakeProvider(plan(route=route))
+    service = PlannerService(provider=provider)
+    request = planner_input()
+    result = service.run(request)
+    assert len(provider.messages) == 1
+    assert result.outcome == PlannerOutcome.EXECUTION_PLAN
+    assert "list_files" in result.proposed_plan.available_tools
+    assert "write_file" not in result.proposed_plan.available_tools
+
+    provider.content = plan("write_file", route=route)
+    rejected = service.run(request)
+    assert rejected.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+    assert rejected.proposed_plan is None
 
 
-def test_router_schema_rejects_removed_fields():
-    with pytest.raises(ValidationError, match="extra"):
-        RouterDecisionSchema(
-            route="info",
-            confidence=0.9,
-            enforced=False,
-            reason="read only",
-            domain="workspace",
-        )
+def test_action_cannot_override_preserved_read_only_mode_or_unavailable_tools():
+    provider = FakeProvider(plan("write_file", route="action"))
+    service = PlannerService(provider=provider)
+    assert service.run(planner_input()).outcome == PlannerOutcome.EXECUTION_PLAN
+    unavailable = planner_input().model_copy(update={
+        "capabilities": PlanningCapabilities(
+            available_tools=("read_file",), unavailable_tools=("write_file",),
+        ),
+    })
+    for request in (planner_input(planner_route="info"), unavailable):
+        result = service.run(request)
+        assert "write_file" not in provider.messages[-1][0].available_tools
+        assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+        assert result.proposed_plan is None
 
 
-@pytest.mark.parametrize("error", [RuntimeError("provider failed"), ValueError("invalid structured output")])
-def test_router_failures_propagate_without_fallback_route(error):
-    router = LangChainPlannerRouter(router_llm=RouterLLM(error=error))
-    with pytest.raises(type(error), match=str(error)):
-        router.route("hello")
+def test_revision_keeps_the_accepted_ceiling_even_if_the_proposal_changes_mode():
+    base = ExecutionPlan(plan_id="original", revision=1, available_tools=("read_file",),
+                         steps=(ExecutionStep(step_id="old", title="Inspect"),))
+    request = planner_input(active_plan=base)
+    provider = FakeProvider(plan("write_file", route="action"))
+    result = PlannerService(provider=provider).run(request)
+    assert len(provider.messages) == 1
+    assert provider.messages[0][0].available_tools == ("read_file",)
+    assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+    assert result.proposed_plan is None
 
 
-def test_router_does_not_reparse_raw_enum_or_json():
-    for raw in ("info", '{"route":"info"}'):
-        class Model:
-            def with_structured_output(self, *_args, **_kwargs):
-                return SimpleNamespace(invoke=lambda _: {"raw": SimpleNamespace(content=raw), "parsed": None})
-        with pytest.raises(ValueError, match="contained no route"):
-            LangChainPlannerRouter(router_llm=Model()).route("hello")
+def test_unknown_mode_cannot_grant_mutating_tools():
+    result = PlannerService(provider=FakeProvider(plan("write_file", route="admin"))).run(planner_input())
+    assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+    assert result.proposed_plan is None
+
+@pytest.mark.parametrize("preserved, expected", [("clarify", PlannerOutcome.EXECUTION_PLAN),
+                                                 ("info", PlannerOutcome.FAILED)])
+def test_clarification_can_resolve_ambiguous_intent_but_cannot_override_info(preserved, expected):
+    request = planner_input(planner_route=preserved)
+    request = request.model_copy(update={"context": request.context.model_copy(update={
+        "clarification_question": "Which note?", "clarification": "Create note.txt",
+    })})
+    provider = FakeProvider(plan("write_file", route="action"))
+    result = PlannerService(provider=provider).run(request)
+    assert result.outcome == expected
+    assert len(provider.messages) == 1

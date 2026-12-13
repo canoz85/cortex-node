@@ -5,7 +5,7 @@ import json
 import pytest
 from core.graph_controller import create_controller_node
 from core.graph_planner import create_planner_node
-from core.planner import PlannerRoute, PlannerService
+from core.planner import PlannerService
 from core.protocol.bridge import build_brain_input, build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import (
@@ -164,15 +164,8 @@ def test_controller_authorizes_revision_with_failure_and_progress_context(trigge
     assert applied.protocol_visible.retry == RetryMetadata(max_retries=3)
 
 
-class FakePlannerRouter:
-    def __init__(self, route: str = "action"):
-        self.route_value = route
-
-    def route(self, user_request: str):
-        return PlannerRoute(route=self.route_value)
-
 class FakeProvider:
-    def __init__(self, content=None, route="info"):
+    def __init__(self, content=None):
         if content is None:
             content = {"result": "PLAN_PROPOSED", "objective": "Inspect", "steps": [
                 {"step_id": "inspect", "title": "Inspect", "description": "Inspect workspace", "deliverable_kind": "semantic", "primary_tool": "list_files", "dependencies": []}
@@ -186,7 +179,7 @@ class FakeProvider:
 
 
 def planner(provider):
-    return PlannerService(provider=provider, router=FakePlannerRouter(), mutating_tools={"write_file"})
+    return PlannerService(provider=provider)
 
 
 def test_revise_context_projection_with_scripted_provider():
@@ -194,7 +187,7 @@ def test_revise_context_projection_with_scripted_provider():
     state = active_state(trigger)
     request = controller().decide(build_controller_input(state)).planning_request
     before = request.model_dump_json()
-    provider = FakeProvider(route="conversation")
+    provider = FakeProvider()
     result = planner(provider).run(request)
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     assert result.proposed_plan.revision == 4
