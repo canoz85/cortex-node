@@ -8,7 +8,6 @@ from langchain_ollama import ChatOllama
 
 from core.planner import PlannerService
 from core.planner_provider import LangChainPlannerProvider
-from core.planner import PlannerRoute
 from core.protocol.controller import CortexController
 from core.protocol.enums import PlannerOutcome, WorkerRole
 from core.protocol.models import (
@@ -52,13 +51,6 @@ def test_real_planner_resolves_memory_into_accepted_step_before_tools(tmp_path, 
         model=model, temperature=0, client_kwargs={"timeout": 120},
     ))
 
-    class FakePlannerRouter:
-        def __init__(self, route: str = "action"):
-            self.route_value = route
-
-        def route(self, user_request: str):
-            return PlannerRoute(route=self.route_value)
-
     class LiveProvider:
         raw_proposal = None
 
@@ -69,7 +61,7 @@ def test_real_planner_resolves_memory_into_accepted_step_before_tools(tmp_path, 
 
     provider = LiveProvider()
     result = PlannerService(
-        provider=provider, router=FakePlannerRouter(), mutating_tools=set(),
+        provider=provider,
     ).run(worker_request, retrieve=lambda _: ())
 
     assert provider.raw_proposal is not None

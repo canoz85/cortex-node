@@ -18,7 +18,6 @@ from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROV
 from core.graph_runner import run_prompt
 from core.models import SourceUrlRequest
 from core.planner import PlannerService
-from core.planner_routing import LangChainPlannerRouter
 from core.protocol.bridge import build_brain_input, build_controller_input
 from core.protocol.controller import CortexController
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision, ExecutionStatus, PlannerOutcome
@@ -27,7 +26,6 @@ from core.runtime.controller_transition import ControllerCoordinator
 from core.runtime.execution_driver import ExecutionDriver, WorkerDispatchError
 from core.runtime.tool_result_integration import SerializedToolRuntimePort, integrate_tool_result
 from test_brain_outcomes import SequenceModel, brain_input, native_action
-from test_planner_routing import RouterLLM
 from test_planner_runtime_flow import StructuredModel, production_app
 from test_planner_service import FakeProvider, planner_input
 from test_source_ops import URL, BEFORE, AFTER, baseline_path, page
@@ -112,8 +110,7 @@ def test_cards_distinguish_reading_saving_and_comparing_without_pagination_or_ex
     (f"How many characters are in the saved baseline for {URL}?", "info", "source_status"),
 ])
 def test_scripted_route_and_capability_selection_preserve_source_distinctions(user_text, route, name):
-    router = LangChainPlannerRouter(router_llm=RouterLLM(route=route))
-    provider = FakeProvider({"result": "PLAN_PROPOSED", "objective": user_text, "steps": [{
+    provider = FakeProvider({"route": route, "result": "PLAN_PROPOSED", "objective": user_text, "steps": [{
         "step_id": "source", "title": user_text, "description": user_text, "primary_tool": name,
         "deliverable_kind": "semantic", "dependencies": [],
     }], "message": ""})
@@ -122,7 +119,7 @@ def test_scripted_route_and_capability_selection_preserve_source_distinctions(us
         "context": value.context.model_copy(update={"user_request": user_text}),
         "capabilities": PlanningCapabilities(available_tools=SOURCE_NAMES),
     })
-    outcome = PlannerService(provider=provider, router=router, mutating_tools=MUTATING_TOOLS).run(value)
+    outcome = PlannerService(provider=provider).run(value)
     assert outcome.outcome == PlannerOutcome.EXECUTION_PLAN and outcome.planner_route == route
     assert outcome.proposed_plan.steps[0].primary_tool == name
     assert outcome.proposed_plan.steps[0].deliverable_kind == "semantic"
@@ -131,8 +128,7 @@ def test_scripted_route_and_capability_selection_preserve_source_distinctions(us
     assert set(outcome.proposed_plan.available_tools) == set(expected)
     for tool_name in expected:
         assert f'"name":"{tool_name}"' in prompt
-    if route == "info":
-        assert '"name":"source_snapshot"' not in prompt
+    assert '"name":"source_snapshot"' in prompt
 
 
 def test_info_route_rejects_mutating_snapshot_proposal_from_scripted_provider():
@@ -140,9 +136,8 @@ def test_info_route_rejects_mutating_snapshot_proposal_from_scripted_provider():
         "step_id": "source", "title": "Read source", "description": f"Read {URL}",
         "primary_tool": "source_snapshot", "deliverable_kind": "semantic", "dependencies": [],
     }], "message": ""})
-    value = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=SOURCE_NAMES)})
-    outcome = PlannerService(provider=provider, router=LangChainPlannerRouter(router_llm=RouterLLM(route="info")),
-                             mutating_tools=MUTATING_TOOLS).run(value)
+    value = planner_input(planner_route="info").model_copy(update={"capabilities": PlanningCapabilities(available_tools=SOURCE_NAMES)})
+    outcome = PlannerService(provider=provider).run(value)
     assert outcome.outcome != PlannerOutcome.EXECUTION_PLAN
     assert '"name":"source_snapshot"' not in provider.messages[0][0].content
 

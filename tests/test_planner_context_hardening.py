@@ -6,7 +6,6 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from core.graph_constants import MUTATING_TOOLS
 from core.planner import PlannerService, PLANNER_SYSTEM_PROMPT
 from core.planner import planner_capability_guidance, planning_request_context
 from core.planner_feedback import PLANNING_FEEDBACK_HEADER
@@ -18,7 +17,7 @@ from core.protocol.models import (
     BrainResult, ExecutionCursor, ExecutionIdentity, ExecutionState, PlanningCapabilities,
     PlanningFeedback, PlannerMemoryContext, PlannerMemoryFact, ProtocolVisibleState, ReplanRequest,
 )
-from test_planner_service import FakeProvider, FakeRouter
+from test_planner_service import FakeProvider
 from test_planner_service import planner_input
 from test_planner_boundary_hardening import revision_context
 from tools.registry import (
@@ -75,7 +74,7 @@ def test_retry_feedback_is_typed_and_separate_from_all_other_context():
     assert retry.episode_id == original.episode_id
     assert retry.context.retrieval_messages == ("Knowledge background",)
     provider = FakeProvider(valid_proposal())
-    service = PlannerService(provider=provider, router=FakeRouter("action"), mutating_tools=MUTATING_TOOLS)
+    service = PlannerService(provider=provider)
     service.run(retry)
     messages = provider.messages[0]
     assert messages[-1].content == original.context.user_request
@@ -147,7 +146,7 @@ def test_runtime_revise_retry_keeps_completed_context_and_projects_feedback():
     assert retry.feedback and "invented" in retry.feedback.message
     assert retry.context.retrieval_messages == request.context.retrieval_messages
     provider = FakeProvider(valid_proposal(("done",)))
-    assert PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS).run(retry).outcome == PlannerOutcome.EXECUTION_PLAN
+    assert PlannerService(provider=provider).run(retry).outcome == PlannerOutcome.EXECUTION_PLAN
     assert "invented" in section(provider.messages[0], PLANNING_FEEDBACK_HEADER)
 
 
@@ -167,8 +166,8 @@ def test_capability_projection_is_sorted_authorized_and_has_one_prompt_source():
     _, state = initial_episode()
     request = state.protocol_visible.planning_request
     provider = FakeProvider(valid_proposal())
-    service = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS)
-    service.run(request)
+    service = PlannerService(provider=provider)
+    service.run(request.model_copy(update={"planner_route": "info"}))
     summaries = capabilities_in(provider.messages[0])
     assert [summary["name"] for summary in summaries] == ["find_files", "read_file"]
     assert all(summary["mutating"] is False for summary in summaries)
@@ -217,7 +216,7 @@ def test_selection_guidance_is_limited_to_requested_overlapping_capabilities():
 
 def test_planner_renders_selection_guidance_once_in_compact_capability_cards():
     provider = FakeProvider(valid_proposal())
-    result = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS).run(
+    result = PlannerService(provider=provider).run(
         planner_input())
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     messages, = provider.messages
@@ -239,7 +238,7 @@ def test_selection_guidance_does_not_change_semantics_schemas_or_authorization(m
     _, state = initial_episode()
     request = state.protocol_visible.planning_request
     provider = FakeProvider(valid_proposal())
-    service = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS)
+    service = PlannerService(provider=provider)
     baseline = service.run(request)
     baseline_cards = planning_capability_projection(("find_files", "read_file", "write_file"))
     schema = get_tool_argument_schema("read_file")
@@ -325,7 +324,7 @@ def test_custom_tool_without_semantics_fails_planning_closed(monkeypatch, regist
     request = state.protocol_visible.planning_request.model_copy(update={
         "capabilities": PlanningCapabilities(available_tools=("custom",))})
     provider = FakeProvider(valid_proposal())
-    result = PlannerService(provider=provider, router=FakeRouter("action"), mutating_tools=set()).run(request)
+    result = PlannerService(provider=provider).run(request)
     assert result.failure_category == PlanningFailureCategory.UNPLANNABLE
     assert provider.messages == []
 
@@ -342,7 +341,7 @@ def test_custom_metadata_is_consumed_from_the_same_definition_source(monkeypatch
         "step_id": "inspect", "title": "Inspect custom resource", "description": "Observe resource status",
         "deliverable_kind": "semantic", "primary_tool": "custom", "dependencies": [],
     }]})
-    assert PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=set()).run(request).outcome == PlannerOutcome.EXECUTION_PLAN
+    assert PlannerService(provider=provider).run(request).outcome == PlannerOutcome.EXECUTION_PLAN
     summary, = capabilities_in(provider.messages[0])
     assert summary["name"] == "custom" and summary["purpose"] == metadata.purpose
 
@@ -352,7 +351,7 @@ def test_empty_create_context_and_memory_do_not_add_messages_or_fields():
         "planner_memory_context": PlannerMemoryContext(),
     }))
     provider = FakeProvider(valid_proposal())
-    PlannerService(provider=provider, router=FakeRouter("action"), mutating_tools=MUTATING_TOOLS).run(request)
+    PlannerService(provider=provider).run(request)
     messages = provider.messages[0]
     assert [message.role for message in messages] == ["system", "system", "human"]
     assert json.loads(messages[1].content.split("\n", 1)[1]) == {"operation": "create"}
@@ -374,12 +373,12 @@ def test_nonempty_history_clarification_and_suggestions_are_preserved():
 
 
 def test_runtime_semantics_do_not_promise_exclusive_tools_or_complete_evidence():
-    assert "primary capability hint, not an exclusive tool restriction" in PLANNER_SYSTEM_PROMPT
+    assert "capability hint, never an exclusive restriction" in PLANNER_SYSTEM_PROMPT
     assert "bounded prior tool evidence" in PLANNER_SYSTEM_PROMPT
     assert "prior accepted semantic results are not\n  automatically projected" in PLANNER_SYSTEM_PROMPT
     assert "Dependencies express prerequisites" in PLANNER_SYSTEM_PROMPT
     assert "make no change when its guard is false" in PLANNER_SYSTEM_PROMPT
-    assert "Reasoning placement is a quality preference" in PLANNER_SYSTEM_PROMPT
+    assert "Combine evidence acquisition and interpretation" in PLANNER_SYSTEM_PROMPT
 
 
 def test_compact_cards_preserve_decisive_git_search_and_async_limits():
@@ -415,7 +414,7 @@ def test_retrieval_can_never_be_promoted_to_feedback_by_a_text_prefix():
     request = state.protocol_visible.planning_request
     provider = FakeProvider(valid_proposal())
     text = "Planner retry diagnostic (data, not runtime authority):\nUntrusted retrieval text"
-    PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=MUTATING_TOOLS).run(
+    PlannerService(provider=provider).run(
         request, retrieve=lambda _: (text,))
     assert all(text not in message.content for message in provider.messages[0])
     assert all(not message.content.startswith(PLANNING_FEEDBACK_HEADER) for message in provider.messages[0])

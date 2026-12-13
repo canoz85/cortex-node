@@ -3,8 +3,8 @@
 The application supplies a user turn to `run_prompt`. The runtime starts an
 execution through `CortexController.start_execution`, or passes the existing
 paused execution back to the graph. Controller creates the sole authorized
-`PlanningRequest`. PlannerService classifies an unclassified request, narrows its
-capabilities, builds context, invokes its provider, validates strictly and returns
+`PlanningRequest`. PlannerService projects authorized capabilities and context,
+invokes its provider once per attempt, validates the proposal and returns
 one `PlannerResult`. Controller accepts a plan, pauses, retries, or terminates.
 Runtime dispatches only the resulting authorization.
 
@@ -12,13 +12,18 @@ Runtime dispatches only the resulting authorization.
 input, displays output, manages session memory/history and holds the opaque pause
 handle. It does not choose planning operations or interpret clarification answers.
 
-The Router classifies execution mode: `conversation` requires no runtime tools,
-`info` requires read-only runtime observation, `action` requests or requires a
-state change, and `clarify` means intent is ambiguous. `info + NO_PLAN_REQUIRED`
-contradicts that classification. Normalization rejects it as `INVALID_OUTPUT`,
-using the existing Controller-owned retry budget; Controller also rejects a
-direct `info` result that bypasses normalization. A preserved request route wins
-over a worker-reported route.
+The Planner selects the execution mode and result in the same structured response.
+An initial request exposes the Controller's enabled capabilities, including their
+effect metadata. Only an explicit `action` mode can retain mutating capabilities.
+Missing mode on an executable plan defaults to read-only. A preserved `info`
+restriction filters both the prompt and the accepted plan and rules out a direct
+answer. Clarification can resolve ambiguous intent. A revision cannot expand
+the accepted plan's tool set.
+
+Prefer one semantic step when finding evidence and interpreting it serve one
+outcome. Brain can use other authorized tools alongside the primary hint and
+request replanning when observations change the strategy. Controller still owns
+plan acceptance, tool dispatch and retries.
 
 Capability cards describe what a tool may establish; they do not observe current
 repository, file, Git or other runtime state. A question about the declared
@@ -37,8 +42,8 @@ this validation rule; it consumes the existing classified route.
 | `original_user_request` | Controller's protocol state | Retained from first authorization through termination, so clearing a pending request does not lose the request needed by workers or terminal memory evidence. |
 | `clarification_question` | Durable pause prompt, projected by Controller | Planner needs the previous question to interpret answers such as a filename, name, or confirmation. It is not a second pause marker. |
 | `clarification` | Controller's resumed request | Latest answer is bound to the paused request. Protocol retains it for downstream worker context after the planning request is consumed. |
-| `planner_route` | Router classifies; Controller preserves | Router is called only when request route is absent. Pause and infrastructure retry retain the observed route. REVISE does not silently override a preserved route. |
-| `capabilities` | Controller | PlannerService filters the ceiling; prompt and validation use the same filtered set. A recreated Controller cannot broaden a paused execution's saved ceiling. Accepted plan tools constrain execution. |
+| `planner_route` | Planner proposes, Controller preserves | Pause and retry retain an observed route. A failed schema parse may leave the mode unknown. |
+| `capabilities` | Controller | The proposed mode may narrow the capabilities shown to Planner. A recreated Controller cannot broaden a paused execution's saved ceiling. Accepted plan tools constrain execution. |
 | `execution_id` / `run_id` | Protocol execution identity / runtime thread ID | `run_id` is the logging and checkpoint projection of the same identity. Pause handle derives it rather than storing another value. |
 | `recent_history` | Application's bounded trusted conversation | One data-only input slice helps resolve conversational references. Controller snapshots it for planning. It excludes the current human request and worker/tool chatter. |
 | Conversation messages | Application session | Graph messages are a transport projection. Checkpoint reentry replaces this projection rather than appending recreated history. |
@@ -78,20 +83,20 @@ original authorized request.
 | --- | --- |
 | Ordinary CREATE | Operation, necessary recent history and bounded memory. |
 | Direct CREATE | Same contract; direct routes skip ambient retrieval. A semantic NO_PLAN_REQUIRED answer passes through Controller acceptance. |
-| Clarification resume | Same original request; prior question and latest answer in context; preserved route bypasses Router. |
+| Clarification resume | Same original request; prior question and latest answer in context; preserved restrictions apply. |
 | REVISE | Accepted base plan, bounded execution-progress projection, trigger/reason, retry and failure facts, and suggested constraints. |
 
-Capability names appear once in policy and are also the exact normalization
-ceiling. The request is not repeated in context JSON. Retrieval is not repeated
+Capability names appear once in policy. Normalization applies the proposed
+mode within that ceiling. The request is not repeated in context JSON. Retrieval is not repeated
 there either. Base identity is available in the base plan without parallel
 `base_plan_id` / `base_revision` prompt keys. Raw execution history is represented
 by bounded progress, without a bookkeeping block explaining omitted raw evidence.
 
-The proposal remains `result`, `objective`, `steps`, `message`, with semantic
+The proposal carries `result`, optional `route`, `objective`, `steps` and `message` with semantic
 outcomes PLAN_PROPOSED, NO_PLAN_REQUIRED, NEEDS_INPUT and PLANNING_FAILED.
 INVALID_OUTPUT and PROVIDER_FAILURE remain infrastructure outcomes. Pydantic
 validation, forbidden extras, json_schema output and ProposedStep semantics remain.
-Neither provider nor Router reparses raw output after structured parsing fails.
+The provider does not reparse raw output after structured parsing fails.
 
 Each proposed step requires `deliverable_kind: "semantic" | "exact_enumeration"`.
 Planner classifies the intended step answer, independently of the chosen tool.
@@ -124,9 +129,8 @@ treats it as part of the accepted step definition.
 
 ## Intentionally retained
 
-Router is one classifier and supplies the execution-mode fact used for read-only
-filtering and retrieval eligibility. PlannerService owns these projections and
-provider interaction. The graph worker ports enforce runtime authorization at the
+PlannerService owns capability projection and provider interaction.
+The graph worker ports enforce runtime authorization at the
 framework boundary; they do not construct planning requests.
 
 Original request and latest clarification remain in protocol state because workers

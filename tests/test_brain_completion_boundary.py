@@ -9,7 +9,6 @@ import pytest
 
 from core.brain import BrainService
 from core.brain_provider import LangChainBrainProvider
-from core.graph_constants import MUTATING_TOOLS
 from core.planner import PlannerService
 from core.protocol.completion_identity import evidence_identity
 from core.protocol.controller import CortexController
@@ -23,7 +22,7 @@ from core.runtime.execution_driver import ExecutionDriver
 from core.runtime.tool_result_integration import SerializedToolRuntimePort, integrate_tool_result
 from test_brain_outcomes import FakeModel, SequenceModel, native_action
 from test_execution_driver import FinalizerService, controller_input, initial_state
-from test_planner_service import FakeProvider, FakeRouter
+from test_planner_service import FakeProvider
 from tools.discovery_ops import get_discovery_tools
 from tools.file_ops import get_file_tools
 
@@ -55,13 +54,12 @@ def patched_completion(tmp_path):
         native_action("brain_step_completed", {"message": summary}),
     )
     proposal = {
-        "result": "PLAN_PROPOSED", "objective": "Replace night with day", "message": "",
+        "result": "PLAN_PROPOSED", "route": "action", "objective": "Replace night with day", "message": "",
         "steps": [{"step_id": "patch", "title": "Patch x.txt",
                    "description": "Replace the single occurrence of night with day in x.txt.",
                    "deliverable_kind": "semantic", "primary_tool": "apply_patch", "dependencies": []}],
     }
-    planner = PlannerService(provider=FakeProvider(proposal), router=FakeRouter("action"),
-                             mutating_tools=MUTATING_TOOLS)
+    planner = PlannerService(provider=FakeProvider(proposal))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools),
                          agent_system_prompt="Execute the active step.")
     controller = CortexController(24, planning_capabilities=PlanningCapabilities(

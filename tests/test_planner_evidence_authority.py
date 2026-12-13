@@ -14,7 +14,7 @@ from core.protocol.models import (
     ExecutionContext, PlannerMemoryContext, PlannerMemoryFact, PlannerResult, PlanningCapabilities,
 )
 from test_controller_planning import authorize, result_input
-from test_planner_service import FakeProvider, FakeRouter, planner_input
+from test_planner_service import FakeProvider, planner_input
 
 
 @pytest.mark.parametrize("user_request", [
@@ -35,9 +35,8 @@ def test_info_cannot_use_background_or_capability_metadata_as_runtime_observatio
             ),)),
         ),
     )
-    provider = FakeProvider({"result": "NO_PLAN_REQUIRED", "message": claim})
-    router = FakeRouter("info")
-    result = PlannerService(provider=provider, router=router, mutating_tools={"write_file"}).run(request)
+    provider = FakeProvider({"route": "info", "result": "NO_PLAN_REQUIRED", "message": claim})
+    result = PlannerService(provider=provider).run(request)
 
     assert result.outcome == PlannerOutcome.FAILED
     assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
@@ -46,7 +45,6 @@ def test_info_cannot_use_background_or_capability_metadata_as_runtime_observatio
     assert claim not in result.message
     assert "read-only runtime evidence is required" in result.message
     assert len(provider.messages) == 1  # No extra call inside PlannerService.
-    assert router.calls == ([] if preserved_route else [user_request])
 
 
 def test_normalization_enforces_preserved_info_route_even_if_result_route_differs():
@@ -80,9 +78,8 @@ def test_controller_cannot_accept_info_direct_response_bypassing_normalization(r
 def test_rejected_info_direct_answer_uses_existing_controller_retry_budget(valid_retry):
     ctrl = CortexController(24, planning_capabilities=PlanningCapabilities(available_tools=("read_file",)))
     dispatch, request = authorize(ctrl)
-    provider = FakeProvider({"result": "NO_PLAN_REQUIRED", "message": "Unsupported implementation claim"})
-    router = FakeRouter("info")
-    service = PlannerService(provider=provider, router=router, mutating_tools=set())
+    provider = FakeProvider({"route": "info", "result": "NO_PLAN_REQUIRED", "message": "Unsupported implementation claim"})
+    service = PlannerService(provider=provider)
     first = service.run(request)
     retry = ctrl.decide(result_input(dispatch, request, first))
     assert retry.decision_type == ControllerDecisionType.DISPATCH_PLANNER
@@ -103,7 +100,6 @@ def test_rejected_info_direct_answer_uses_existing_controller_retry_budget(valid
     second = service.run(next_request)
     decision = ctrl.decide(result_input(retry, next_request, second))
     assert len(provider.messages) == 2
-    assert len(router.calls) == 1
     assert decision.accepted_direct_response is None
     if valid_retry:
         assert decision.decision_type == ControllerDecisionType.DISPATCH_BRAIN
@@ -129,7 +125,7 @@ def test_conversation_allows_knowledge_supplied_content_and_capability_contract_
     dispatch, request = authorize(ctrl)
     request = request.model_copy(update={"context": ExecutionContext(user_request=user_request)})
     provider = FakeProvider({"result": "NO_PLAN_REQUIRED", "message": answer})
-    result = PlannerService(provider=provider, router=FakeRouter("conversation"), mutating_tools=set()).run(request)
+    result = PlannerService(provider=provider).run(request)
     assert result.outcome == PlannerOutcome.DIRECT_RESPONSE
     assert result.direct_response_content == answer
     assert "total_chars" in provider.messages[0][0].content

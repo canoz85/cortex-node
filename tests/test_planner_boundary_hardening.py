@@ -20,7 +20,7 @@ from core.protocol.models import (
     ExecutionPlan, ExecutionStep, PlannerMemoryContext, PlannerMemoryFact,
     PlannerResult, PlanningCapabilities, PlanningRequest,
 )
-from test_planner_service import FakeProvider, FakeRouter
+from test_planner_service import FakeProvider
 
 
 IDENTITY = ExecutionIdentity(execution_id="planning-boundary", protocol_version="1")
@@ -219,7 +219,7 @@ def test_constraints_have_authoritative_separate_projection():
         "retrieval_messages": ("Retrieved background",), "planner_memory_context": memory,
     })})
     provider = FakeProvider(proposal((step(),)))
-    result = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools={"write_file"}).run(request)
+    result = PlannerService(provider=provider).run(request)
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     messages = provider.messages[0]
     payload = json.loads(messages[1].content.split("\n", 1)[1])
@@ -242,7 +242,7 @@ def test_oversized_direct_answer_is_bounded_invalid_output_with_one_invocation()
     _, request, _ = authorize()
     payload = {"result": "NO_PLAN_REQUIRED", "message": "x" * (direct_response_limit() + 1)}
     provider = FakeProvider(payload)
-    result = PlannerService(provider=provider, router=FakeRouter("conversation"), mutating_tools=set()).run(request)
+    result = PlannerService(provider=provider).run(request)
     assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
     assert len(provider.messages) == 1
     with pytest.raises(ValidationError):
@@ -271,7 +271,7 @@ def test_whitespace_semantic_fields_fail_bounded_after_normalization(field):
     # Provider validity does not imply validity after deterministic trimming.
     PlannerProposal.model_validate(payload)
     provider = FakeProvider(payload)
-    result = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=set()).run(request)
+    result = PlannerService(provider=provider).run(request)
     assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
     assert len(provider.messages) == 1
 

@@ -154,7 +154,8 @@ def test_info_request_fetches_once_exposes_evidence_and_completes_through_contro
     evidence = json.loads(evidence_message.split("\n", 1)[1])["current_attempts"][0]["evidence"]
     assert evidence["text"] == TEXT[:max_chars] and evidence["truncated"] == (max_chars < len(TEXT))
     assert "duplicate_successful_call" in model.brain_calls[2][-1].content
-    planner_system = model.exchanges[1][1][0].content  # Router exchange then Planner exchange.
+    assert len(model.exchanges) == 1
+    planner_system = model.exchanges[0][1][0].content
     assert '"name":"web_fetch"' in planner_system and '"mutating":false' in planner_system
     assert '"name":"web_search"' not in planner_system
     assert history[-1].content == "Summary of the fetched public page."

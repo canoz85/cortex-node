@@ -19,8 +19,8 @@ class PlanValidationError(ValueError):
 
 
 def validate_direct_response_route(request: PlanningRequest, *, route: str | None = None) -> None:
-    """A preserved Controller route takes precedence over a worker-reported route."""
-    if (request.planner_route or route) == "info":
+    """A read-only evidence requirement on either side rules out a direct answer."""
+    if "info" in (request.planner_route, route):
         raise PlanValidationError(INFO_REQUIRES_RUNTIME_EVIDENCE)
 
 
@@ -74,7 +74,9 @@ def validate_proposed_step_count(steps: Sized) -> None:
 def authorized_plan_tools(request: PlanningRequest, *, route: str | None = None) -> set[str]:
     """Consume capability facts and the existing info-route effect restriction."""
     available = set(request.capabilities.available_tools)
-    if (request.planner_route or route) == "info":
+    if request.base_plan is not None and request.base_plan.available_tools is not None:
+        available.intersection_update(request.base_plan.available_tools)
+    if "info" in (request.planner_route, route):
         available = {name for name in available
                      if not (definition := get_tool_definition(name)) or not definition.mutating}
     return available - set(request.capabilities.unavailable_tools)

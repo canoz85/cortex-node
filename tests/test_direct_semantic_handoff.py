@@ -7,7 +7,6 @@ from core.finalizer import Finalizer
 from core.finalizer_provider import LangChainFinalAnswerRenderer
 from core.planner import PlannerService, PLANNER_SYSTEM_PROMPT
 from core.planner_contract import PlannerProposal, PlannerProposalResultType, ProposedStep
-from core.planner import PlannerRoute
 from core.protocol.controller import CortexController
 from core.protocol.enums import ControllerDecisionType, ExecutionStatus, PlannerOutcome
 from core.protocol.models import (
@@ -24,13 +23,6 @@ MEMORY = PlannerMemoryContext(user_facts=(PlannerMemoryFact(
     category="user_profile", text="The user's preferred signature is Amber.",
     authority="explicit_user", source_turn_index=1,
 ),))
-
-class FakePlannerRouter:
-    def __init__(self, route: str = "action"):
-        self.route_value = route
-
-    def route(self, user_request: str):
-        return PlannerRoute(route=self.route_value)
 
 class Planner:
     def __init__(self, semantic, *, planned=False):
@@ -49,7 +41,7 @@ class Planner:
                 assert "Amber" in memory_message
                 if self_planned:
                     return PlannerProposal(
-                        result=PlannerProposalResultType.PLAN_PROPOSED,
+                        result=PlannerProposalResultType.PLAN_PROPOSED, route="action",
                         steps=(ProposedStep(
                             step_id="write", title="Write the requested note",
                             description=f"Write the note using the signature {self_semantic}.",
@@ -63,7 +55,7 @@ class Planner:
 
         self_planned, self_semantic = self.planned, self.semantic
         return PlannerService(
-            provider=Provider(), router=FakePlannerRouter(), mutating_tools=set(),
+            provider=Provider(),
         ).run(request)
 
 

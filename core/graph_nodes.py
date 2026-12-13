@@ -47,7 +47,6 @@ def create_graph_nodes(
     
     planner_node = create_planner_node(
         planner_llm=planner_llm,
-        router_llm=planner_llm,
         show_raw_llm=show_raw_llm,
         rag_service=rag_service,
         rag_top_k=rag_top_k,

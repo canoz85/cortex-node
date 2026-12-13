@@ -20,8 +20,8 @@ handoff, not live model judgment.
 | Four semantic proposal outcomes | test_planner_contract.py | test_all_semantic_variants_validate_without_failure_category |
 | Invalid variants / extras / executable step schema | test_planner_contract.py | test_invalid_proposal_variant_shapes_are_rejected |
 | json_schema parsing failures / missing parsed output / provider exceptions | test_planner_provider.py | test_infrastructure_failures_are_normalized_at_provider_boundary |
-| Strict route transport, no raw recovery | test_planner_routing.py | test_router_does_not_reparse_raw_enum_or_json |
-| Preserved route bypasses Router | test_planner_service.py | test_preserved_clarification_route_skips_router_and_plans_original_request |
+| Unrecognized modes fail closed | test_planner_routing.py | test_unknown_mode_cannot_grant_mutating_tools |
+| Preserved read-only route | test_planner_service.py | test_preserved_clarification_route_plans_original_request |
 | Filtered capabilities agree across prompt and normalization | test_planner_service.py | test_info_planner_prompt_and_validation_use_one_authorized_tool_set |
 | CREATE / immutable authorization snapshots | test_controller_planning.py | test_initial_controller_authorizes_create_without_revision_facts |
 | REVISE / completed progress / failure context | test_controller_planning.py | test_controller_authorizes_revision_with_failure_and_progress_context |
@@ -107,7 +107,7 @@ Call path: application settings -> production chat/tool/RAG factories -> fresh
 Controller execution -> `build_controller_input` -> `CortexController.decide`
 -> Controller-built `PlanningRequest` -> `apply_controller_decision_to_state`
 -> `create_planner_node` / `require_planner_authorization` -> `PlannerService.run`
--> production Router, filtering, capability projection and message assembly
+-> capability projection and unified Planner invocation
 -> `LangChainPlannerProvider.generate` -> authorized schema bound through
 `with_structured_output(method="json_schema", include_raw=True)` -> configured
 ChatOllama transport -> production normalization / `PlannerResult`.
@@ -127,7 +127,7 @@ diagnostics supply per-attempt usage, model and `done_reason`, including length
 limits. `--live-raw-llm-file` still selects an explicit retained raw log; otherwise
 raw exchanges remain in the temporary directory. Missing exchange metrics on
 provider failure are unknown (`null`), not zero. Token totals include all Planner
-attempts and exclude Router/embedding tokens. Elapsed time covers the Planner
+attempts and exclude embedding tokens. Elapsed time covers the Planner
 node, including routing/context retrieval, and totals all attempts in a run.
 
 This is an observation/debug harness. It does not classify plan quality, require
@@ -161,7 +161,6 @@ The separate clarification lifecycle smoke remains available with
 - `tests/test_planner_contract.py::test_message_bearing_variants_reject_empty_messages`
 - `tests/test_planner_contract.py::test_proposal_extra_fields_are_forbidden`
 - `tests/test_planner_contract.py::test_system_policy_exposes_only_semantic_proposal_outcomes`
-- `tests/test_planner_routing.py::test_router_schema_rejects_removed_fields`
 - `tests/test_planner_service.py::test_planner_results_are_bound_and_outcome_payloads_are_strict`
 - `tests/test_planner_service.py::test_planning_request_requires_explicit_episode_identity`
 - `tests/test_protocol_bridge.py::test_controller_input_async_evidence_queries_respect_terminal_latest_result`
@@ -184,10 +183,7 @@ The separate clarification lifecycle smoke remains available with
 - `tests/test_planner_progress.py::test_successful_not_found_output_is_observation_not_fact`
 - `tests/test_planner_provider.py::test_infrastructure_failures_are_normalized_at_provider_boundary`
 - `tests/test_planner_provider.py::test_planner_provider_writes_one_plan_exchange`
-- `tests/test_planner_provider.py::test_router_writes_one_exchange_record`
-- `tests/test_planner_routing.py::test_router_does_not_reparse_raw_enum_or_json`
-- `tests/test_planner_routing.py::test_router_failures_propagate_without_fallback_route`
-- `tests/test_planner_routing.py::test_supported_route_transport_with_scripted_provider`
+- `tests/test_planner_routing.py::test_unknown_mode_cannot_grant_mutating_tools`
 - `tests/test_planner_service.py::test_comfy_guidance_uses_action_route_and_authorized_capability_only`
 - `tests/test_planner_service.py::test_direct_routes_remain_ambient_rag_ineligible`
 - `tests/test_planner_service.py::test_empty_authorized_set_is_consistent_and_can_return_unplannable`
@@ -197,9 +193,9 @@ The separate clarification lifecycle smoke remains available with
 - `tests/test_planner_service.py::test_invalid_plan_constraints_rejected`
 - `tests/test_planner_service.py::test_knowledge_request_and_uncertain_request_remain_ambient_rag_eligible`
 - `tests/test_planner_service.py::test_malformed_structured_output_is_invalid`
-- `tests/test_planner_service.py::test_new_request_and_existing_replan_still_route_normally`
+- `tests/test_planner_service.py::test_new_request_and_replan_each_generate_once`
 - `tests/test_planner_service.py::test_planner_context_includes_retrieved_background_once`
-- `tests/test_planner_service.py::test_preserved_clarification_route_skips_router_and_plans_original_request`
+- `tests/test_planner_service.py::test_preserved_clarification_route_plans_original_request`
 - `tests/test_planner_service.py::test_revise_preserves_direct_route_and_skips_ambient_retrieval`
 - `tests/test_planner_service.py::test_revise_preserves_request_and_versions_candidate`
 - `tests/test_planner_service.py::test_runtime_discovery_bypasses_ambient_retrieval_with_scripted_provider`

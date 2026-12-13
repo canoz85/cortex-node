@@ -20,9 +20,10 @@ def planner_failure(
 
 
 def normalize_planner_proposal(
-    content: object, planner_input: PlanningRequest, *, route: str,
+    content: object, planner_input: PlanningRequest, *, route: str | None = None,
 ) -> PlannerResult:
     """Validate a proposal and convert it to the existing PlannerResult path."""
+    route = planner_input.planner_route or route
     try:
         proposal = PlannerProposal.model_validate(
             content.model_dump() if isinstance(content, PlannerProposal) else content,
@@ -30,6 +31,15 @@ def normalize_planner_proposal(
     except (ValidationError, TypeError, ValueError, AttributeError) as exc:
         return planner_failure(planner_input.request_id, PlanningFailureCategory.INVALID_OUTPUT,
                                f"Planner output is invalid ({type(exc).__name__}).", route=route)
+
+    # Clarification can resolve an ambiguous intent, never a read-only restriction.
+    if route in (None, "clarify") or proposal.route == "info":
+        route = proposal.route
+    if proposal.result == PlannerProposalResultType.PLAN_PROPOSED:
+        # A plan without explicit action intent never acquires mutation authority.
+        route = "action" if route == "action" and proposal.route in (None, "action") else "info"
+    elif route is None and proposal.result == PlannerProposalResultType.NO_PLAN_REQUIRED:
+        route = "conversation"
 
     try:
         if proposal.result == PlannerProposalResultType.NO_PLAN_REQUIRED:

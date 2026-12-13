@@ -16,7 +16,7 @@ from core.planner_provider import LangChainPlannerProvider, _extract_planner_pro
 from core.protocol.enums import ControllerDecisionType as Decision, PlannerOutcome, PlanningFailureCategory
 from core.protocol.models import PlannerResult
 from test_controller_planning import authorize, controller, result_input
-from test_planner_service import FakeProvider, FakeRouter, planner_input
+from test_planner_service import FakeProvider, planner_input
 
 
 def proposal(count=1, tool="read_file"):
@@ -45,8 +45,8 @@ def ollama_provider(*replies):
 
 def test_prompt_exposes_shared_limit_and_repeated_tool_semantics_without_retry_feedback():
     provider = FakeProvider(proposal())
-    planner = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools={"write_file"})
-    result = planner.run(planner_input())
+    planner = PlannerService(provider=provider)
+    result = planner.run(planner_input(planner_route="info"))
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     messages = provider.messages[0]
     assert MAX_PROPOSED_STEPS == 4
@@ -112,8 +112,7 @@ def test_real_provider_retry_is_controller_authorized_bounded_and_preserves_cont
     ctrl = controller()
     dispatch, request = authorize(ctrl)
     provider, requests = ollama_provider(proposal(5), proposal(4) if second_valid else proposal(tool="none"))
-    router = FakeRouter("info")
-    planner = PlannerService(provider=provider, router=router, mutating_tools={"write_file"})
+    planner = PlannerService(provider=provider)
     retrieval_calls = []
 
     def retrieve(query):
@@ -133,7 +132,7 @@ def test_real_provider_retry_is_controller_authorized_bounded_and_preserves_cont
     assert next_request.context.user_request == request.context.user_request
     assert next_request.context.recent_history == request.context.recent_history
     assert next_request.context.planner_memory_context == request.context.planner_memory_context
-    assert next_request.planner_route == first.planner_route == "info"
+    assert next_request.planner_route is first.planner_route is None  # No valid proposal yet.
     assert next_request.reason == request.reason == ""
     assert next_request.suggested_constraints == request.suggested_constraints == ()
     assert next_request.failure_json is None
@@ -147,7 +146,6 @@ def test_real_provider_retry_is_controller_authorized_bounded_and_preserves_cont
         assert decision.reason == "planning_retry_exhausted"
         assert decision.planning_request is None
     assert len(requests) == 2
-    assert len(router.calls) == 1
     assert retrieval_calls == []
     first_messages, retry_messages = (record["messages"] for record in requests)
     assert all(PLANNING_FEEDBACK_HEADER not in item["content"] for item in first_messages)
@@ -166,7 +164,7 @@ def test_provider_failure_retry_remains_unchanged_without_structural_feedback():
     ctrl = controller()
     dispatch, request = authorize(ctrl)
     provider, requests = ollama_provider(RuntimeError("offline"), RuntimeError("offline"))
-    planner = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=set())
+    planner = PlannerService(provider=provider)
     first = planner.run(request)
     assert first.failure_category == PlanningFailureCategory.PROVIDER_FAILURE
     retry = ctrl.decide(result_input(dispatch, request, first))
@@ -182,7 +180,7 @@ def test_normalizer_rejection_reaches_retry_provider_once_without_rag():
     ctrl = controller()
     dispatch, request = authorize(ctrl)
     provider = FakeProvider(proposal(5))
-    planner = PlannerService(provider=provider, router=FakeRouter("info"), mutating_tools=set())
+    planner = PlannerService(provider=provider)
     first = planner.run(request)
     assert first.message == "Planner proposal is invalid: PLAN_PROPOSED exceeds the 4-step limit"
     retry = ctrl.decide(result_input(dispatch, request, first))

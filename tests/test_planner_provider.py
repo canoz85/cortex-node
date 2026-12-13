@@ -4,7 +4,6 @@ import json
 import pytest
 from core.planner_contract import PlannerProposal
 from core.planner_provider import LangChainPlannerProvider
-from core.planner_routing import LangChainPlannerRouter, RouterDecisionSchema
 from langchain_core.messages import AIMessage
 from types import SimpleNamespace
 
@@ -46,28 +45,6 @@ def _records(monkeypatch, tmp_path, name):
     return path
 
 
-def test_router_writes_one_exchange_record(monkeypatch, tmp_path, capsys):
-    raw = AIMessage(
-        content='{"route":"info"}',
-        response_metadata={"model": "router", "done_reason": "stop"},
-        usage_metadata={"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
-    )
-    llm = LLM({"raw": raw, "parsed": RouterDecisionSchema(route="info"),
-               "parsing_error": None})
-    path = _records(monkeypatch, tmp_path, "planner-route.jsonl")
-
-    decision = LangChainPlannerRouter(router_llm=llm, show_raw_llm=True).route("list files")
-
-    assert decision.route == "info"
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert len(records) == 1
-    assert (records[0]["worker"], records[0]["operation"]) == ("planner", "route")
-    assert [item["role"] for item in records[0]["messages"]] == ["system", "human"]
-    assert records[0]["response"]["model"] == "router"
-    assert records[0]["usage"]["total_tokens"] == 5
-    assert "[raw-llm:planner:route]" in capsys.readouterr().out
-
-
 def test_planner_provider_writes_one_plan_exchange(monkeypatch, tmp_path, capsys):
     raw = AIMessage(content=json.dumps(PROPOSAL), response_metadata={"model": "planner"})
     llm = LLM({
@@ -95,12 +72,11 @@ def test_planner_provider_writes_one_plan_exchange(monkeypatch, tmp_path, capsys
     ("parser", "INVALID_OUTPUT"),
     ("missing_parsed", "INVALID_OUTPUT"),
     ("provider", "PROVIDER_FAILURE"),
-    ("router", "PROVIDER_FAILURE"),
 ])
 def test_infrastructure_failures_are_normalized_at_provider_boundary(failure, expected):
     from core.planner import PlannerService
     from core.protocol.enums import PlannerOutcome
-    from tests.test_planner_service import FakeRouter, planner_input
+    from tests.test_planner_service import planner_input
 
     class Model:
         def with_structured_output(self, schema, *, method, include_raw):
@@ -119,8 +95,6 @@ def test_infrastructure_failures_are_normalized_at_provider_boundary(failure, ex
 
     service = PlannerService(
         provider=LangChainPlannerProvider(planner_llm=Model()),
-        router=FakeRouter(error=RuntimeError("router unavailable") if failure == "router" else None),
-        mutating_tools={"write_file"},
     )
     result = service.run(planner_input())
     assert result.outcome == PlannerOutcome.FAILED

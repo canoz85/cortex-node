@@ -9,11 +9,10 @@ from core.graph import build_app
 from core.graph_runner import run_prompt
 from core.models import ToolOutputEnvelope
 from core.planner_contract import PlannerProposal
-from core.planner_routing import RouterDecisionSchema
 from core.protocol.controller import CortexController
 from core.protocol.enums import ExecutionStatus, PlanningOperation
 from core.protocol.models import PlannerMemoryContext
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +32,7 @@ class StructuredModel:
 
         def invoke(messages):
             self.exchanges.append((schema, messages))
-            value = {"route": self.route} if schema is RouterDecisionSchema else next(self.proposals)
+            value = {"route": self.route, **next(self.proposals)}
             return {
                 "parsed": schema.model_validate(value),
                 "raw": AIMessage(content=json.dumps(value)),
@@ -52,8 +51,14 @@ def production_app(model, tools=()):
     )
 
 
-def test_executable_runtime_flow_with_scripted_provider():
+def test_one_semantic_step_can_use_additional_authorized_evidence_without_replanning():
     tool_calls = []
+
+    @tool
+    def list_files(path: str) -> str:
+        """Discover available notes."""
+        tool_calls.append(path)
+        return ToolOutputEnvelope(success=True, message="Listed", data={"files": ["a.txt"]}).to_tool_output()
 
     @tool
     def read_file(path: str) -> str:
@@ -64,27 +69,30 @@ def test_executable_runtime_flow_with_scripted_provider():
     class Model(StructuredModel):
         def invoke(self, messages):
             if any("Active step:" in m.content for m in messages):
-                if any(isinstance(m, ToolMessage) for m in messages) or any("Execution evidence v1:" in m.content for m in messages):
+                if not tool_calls:
+                    return AIMessage(content="", tool_calls=[{"name": "list_files",
+                        "args": {"path": "."}, "id": "list"}])
+                if len(tool_calls) == 2:
                     return AIMessage(content="", tool_calls=[{"name": "brain_step_completed",
                         "args": {"message": "Read a.txt: hello"}, "id": "completed"}])
                 return AIMessage(content="", tool_calls=[{"name": "read_file",
                     "args": {"path": "a.txt"}, "id": "read"}])
             return AIMessage(content="The file says hello.")
 
-    model = Model([{"result": "PLAN_PROPOSED", "objective": "Read a.txt", "steps": [{
-        "step_id": "read", "title": "Read a.txt", "description": "Read a.txt and report its content",
+    model = Model([{"result": "PLAN_PROPOSED", "objective": "Explain the workspace note", "steps": [{
+        "step_id": "read", "title": "Explain the workspace note", "description": "Find the note and explain its content",
         "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": [],
     }]}], route="info")
-    app = production_app(model, [read_file])
-    history, _ = run_prompt(app, "Read a.txt", run_id="runtime-executable")
+    app = production_app(model, [list_files, read_file])
+    history, _ = run_prompt(app, "Explain the workspace note", run_id="runtime-executable")
     protocol = app.get_state({"configurable": {"thread_id": "runtime-executable"}}).values["execution_state"].protocol_visible
     assert protocol.status == ExecutionStatus.COMPLETED
     assert protocol.completed_step_ids == ("read",)
     assert protocol.active_plan.steps[0].primary_tool == "read_file"
-    assert protocol.completion_provenance[0].tool_request_ids
-    assert tool_calls == ["a.txt"]
-    assert [m.content for m in history] == ["Read a.txt", "The file says hello."]
-    assert sum(issubclass(schema, PlannerProposal) for schema, _ in model.exchanges) == 1
+    assert len(protocol.completion_provenance[0].tool_request_ids) == 2
+    assert tool_calls == [".", "a.txt"]
+    assert [m.content for m in history] == ["Explain the workspace note", "The file says hello."]
+    assert len(model.exchanges) == 1 and issubclass(model.exchanges[0][0], PlannerProposal)
 
 
 def test_create_direct_response_uses_one_human_request_and_controller_terminal_state_with_scripted_provider():
@@ -95,6 +103,7 @@ def test_create_direct_response_uses_one_human_request_and_controller_terminal_s
     protocol = app.get_state({'configurable': {'thread_id': 'production-direct'}}).values['execution_state'].protocol_visible
     assert protocol.status == ExecutionStatus.COMPLETED
     assert protocol.active_plan is None and protocol.planning_request is None
+    assert len(model.exchanges) == 1
     exchange = next(messages for schema, messages in model.exchanges if issubclass(schema, PlannerProposal))
     assert [m.content for m in exchange if isinstance(m, HumanMessage)] == ['hello']
     context = json.loads(exchange[-2].content.split('\n', 1)[1])
@@ -132,7 +141,7 @@ def test_checkpointed_clarification_resumes_same_authorization_without_duplicate
     assert protocol.clarification == 'Can'
     assert protocol.planning_clarification is None
     assert protocol.status == ExecutionStatus.COMPLETED
-    assert sum(schema is RouterDecisionSchema for schema, _ in model.exchanges) == 1
+    assert len(model.exchanges) == 2
     planner_exchanges = [messages for schema, messages in model.exchanges if issubclass(schema, PlannerProposal)]
     resumed = planner_exchanges[-1]
     assert resumed[-1].content == original.context.user_request

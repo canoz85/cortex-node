@@ -81,8 +81,7 @@ def _extract_planner_proposal(exchange, proposal_schema=PlannerProposal) -> Plan
 
 class LangChainPlannerProvider:
     def __init__(self, *, planner_llm, show_raw_llm: bool = False):
-        # Router shares the supplied model. Copy its configuration before
-        # schema binding so this option reaches Ollama without mutating Router.
+        # Apply the Planner generation budget without changing the shared model.
         self.planner_llm = copy(planner_llm)
         self.planner_llm.num_predict = MAX_PLANNER_GENERATION_TOKENS
         self.show_raw_llm = show_raw_llm
