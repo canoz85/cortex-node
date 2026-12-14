@@ -127,6 +127,15 @@ pip install -r requirements.txt
 
 ### Run
 
+The knowledge index defaults to `--rag-init lazy`. The first nonblank search
+builds the in-memory index from the files present at that time. An explicit
+`rag_refresh_index` also builds it immediately. Later changes still require
+refreshing the index. Use `--rag-init eager` to build it at startup, or
+`--rag-init disabled` to omit both RAG tools and skip embedding initialization.
+Direct reads via `read_knowledge_file` remain available in all modes.
+The same setting is available via `CORTEX_RAG_INIT` or the JSON config key
+`rag_init` (CLI overrides config, which overrides the environment).
+
 Interactive mode:
 
 On an interactive terminal, CortexNode uses its v2 `prompt_toolkit` shell:

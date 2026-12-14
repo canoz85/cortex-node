@@ -5,7 +5,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from core.debug import _message_value, log_llm_exchange, sanitize_raw_value
+from core.debug import _message_value, _response_value, log_llm_exchange, sanitize_raw_value
 
 
 def test_plain_messages_keep_only_role_and_content():
@@ -113,12 +113,59 @@ def test_exchange_is_one_structured_sanitized_record(monkeypatch, capsys):
         "credentials": "[REDACTED]", "nested": ["safe"],
     }
     assert record["response"]["tool_calls"][0]["args"]["api_key"] == "[REDACTED]"
+    assert "timing" not in record["response"]
     serialized = json.dumps(record)
     for secret in ("hidden", "hidden-token", "hidden-key", "user:pass"):
         assert secret not in serialized
     output = capsys.readouterr().out
     assert "[raw-llm:brain:step]" in output
     assert json.loads(output.split("\n", 1)[1]) == record
+
+
+def test_structured_raw_response_preserves_only_ollama_timings(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "raw_llm.jsonl"
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(path))
+    timing = {
+        "total_duration": 8_750_000_001,
+        "load_duration": 0,
+        "prompt_eval_count": 5329,
+        "prompt_eval_duration": 2_250_000_003,
+        "eval_count": 132,
+        "eval_duration": 3_250_000_007,
+    }
+    usage = {"input_tokens": 7, "output_tokens": 2, "total_tokens": 9}
+    exchange = {"raw": AIMessage(
+        content='{"result":"ok"}',
+        response_metadata={**timing, "model": "demo", "other_duration": 123},
+        usage_metadata=usage,
+    )}
+    log_llm_exchange(
+        worker="planner", operation="plan", messages=[], response=exchange["raw"],
+        enabled=False,
+    )
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["response"]["timing"] == timing
+    assert "other_duration" not in record["response"]
+    assert record["usage"] == usage
+    assert capsys.readouterr().out == ""
+
+
+def test_partial_timing_preserves_zero_and_usage_fallback():
+    response, usage = _response_value({"response_metadata": {
+        "prompt_eval_count": 0, "eval_count": 12, "load_duration": None,
+    }})
+    assert response["timing"] == {"prompt_eval_count": 0, "eval_count": 12}
+    assert usage == {"input_tokens": 0, "output_tokens": 12, "total_tokens": 12}
+
+
+def test_malformed_timing_is_omitted_without_losing_response():
+    response, usage = _response_value({"content": "ok", "response_metadata": {
+        "total_duration": -1, "load_duration": True, "prompt_eval_count": "5",
+        "prompt_eval_duration": 1.5, "eval_count": [], "eval_duration": {},
+    }})
+    assert response["content"] == "ok"
+    assert "timing" not in response
+    assert usage == {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 
 def test_file_logging_is_independent_from_console_flag(monkeypatch, capsys):

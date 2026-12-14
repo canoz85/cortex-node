@@ -36,6 +36,55 @@ class FailingQueryEmbeddings(FakeEmbeddings):
         raise RuntimeError("query embedding unavailable")
 
 
+def test_lazy_search_builds_once_and_keeps_cache_and_refresh(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.rag._OllamaEmbeddings", FakeEmbeddings)
+    FakeEmbeddings.instances.clear()
+    doc = tmp_path / "doc.md"
+    doc.write_text("old", encoding="utf-8")
+    rag = WorkspaceRAG(tmp_path, lazy=True)
+    assert not rag._chunks
+    assert rag.search("  ") == []
+    assert not FakeEmbeddings.instances
+
+    doc.write_text("alpha", encoding="utf-8")
+    assert rag.to_payload("alpha")["results"][0]["content"] == "alpha"
+    assert "alpha" in rag.format_context("alpha")
+    client, = FakeEmbeddings.instances
+    assert client.embed_documents_calls == client.embed_query_calls == 1
+    doc.write_text("alpha beta", encoding="utf-8")
+    assert rag.refresh() == 1
+    assert rag.search("alpha")[0].chunk.text == "alpha beta"
+    assert client.embed_documents_calls == client.embed_query_calls == 2
+
+
+def test_lazy_document_failure_uses_lexical_search_until_refresh(tmp_path, monkeypatch):
+    (tmp_path / "doc.md").write_text("alpha beta", encoding="utf-8")
+    monkeypatch.setattr("core.rag._OllamaEmbeddings", FakeEmbeddings)
+    rag = WorkspaceRAG(tmp_path, lazy=True)
+    with monkeypatch.context() as patch:
+        def unavailable(self, texts):
+            raise RuntimeError("offline")
+
+        patch.setattr(FakeEmbeddings, "embed_documents", unavailable)
+        assert rag.search("alpha")[0].chunk.embedding is None
+    assert rag.search("beta")[0].chunk.embedding is None
+    assert rag.refresh() == 1
+    assert rag.search("alpha")[0].chunk.embedding is not None
+
+
+def test_lazy_refresh_before_search_indexes_once_and_preserves_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.rag._OllamaEmbeddings", FailingQueryEmbeddings)
+    FakeEmbeddings.instances.clear()
+    (tmp_path / "doc.md").write_text("alpha", encoding="utf-8")
+    tools = get_rag_tools(WorkspaceRAG(tmp_path, lazy=True))
+    result = parse_result(get_tool(tools, "rag_refresh_index").invoke({}))
+    assert result["data"]["chunks_indexed"] == 1
+    result = parse_result(get_tool(tools, "rag_search").invoke({"query": "alpha"}))
+    assert result["data"]["results"][0]["content"] == "alpha"
+    client, = FakeEmbeddings.instances
+    assert client.embed_documents_calls == client.embed_query_calls == 1
+
+
 def test_rag_search_identifies_knowledge_relative_sources_without_adding_tools(tmp_path, monkeypatch):
     monkeypatch.setattr("core.rag._OllamaEmbeddings", FakeEmbeddings)
     folder = tmp_path / "guides"

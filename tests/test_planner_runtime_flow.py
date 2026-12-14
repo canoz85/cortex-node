@@ -95,6 +95,25 @@ def test_one_semantic_step_can_use_additional_authorized_evidence_without_replan
     assert len(model.exchanges) == 1 and issubclass(model.exchanges[0][0], PlannerProposal)
 
 
+def test_disabled_rag_excludes_index_tools_from_planner_and_keeps_direct_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(tmp_path / "raw.jsonl"))
+    model = StructuredModel([{"result": "NO_PLAN_REQUIRED", "message": "Hello."}])
+
+    def unexpected_rag(*args):
+        raise AssertionError("Disabled RAG must not construct an index service")
+
+    app = build_app(
+        workspace_dir=str(tmp_path / "workspace"), knowledge_dir=str(tmp_path / "knowledge"),
+        rag_init="disabled", rag_factory=unexpected_rag, chat_model_factory=lambda *_: model,
+    )
+    run_prompt(app, "hello", run_id="disabled-rag")
+    (schema, messages), = model.exchanges
+    for projection in (messages[0].content, json.dumps(schema.model_json_schema())):
+        assert "read_knowledge_file" in projection
+        assert "rag_search" not in projection
+        assert "rag_refresh_index" not in projection
+
+
 def test_create_direct_response_uses_one_human_request_and_controller_terminal_state_with_scripted_provider():
     model = StructuredModel([{"result": "NO_PLAN_REQUIRED", "message": "Hello."}])
     app = production_app(model)

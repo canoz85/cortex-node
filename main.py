@@ -22,7 +22,7 @@ from core.logging.console import paint
 from core.logging.renderer import render_startup, render_system_message, render_usage_summary
 from core.logging.live_status import LiveStatus
 
-from core.graph import build_app, run_prompt
+from core.graph import RAG_INIT_MODES, build_app, run_prompt
 from core.graph_runner import PendingClarification
 from core.runtime.gpu_resources import GpuResourceMode, GpuResourcePolicy
 
@@ -35,6 +35,7 @@ DEFAULT_SETTINGS = {
     "model_verifier": "gemma4:26b", # qwen2.5:7b
     "embedding_model": "qwen3-embedding:4b", # "nomic-embed-text",
     "rag_top_k": 4,
+    "rag_init": "lazy",
     "raw_llm": False,
     "show_summary": False,
     "verbose": False,
@@ -85,6 +86,7 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "model_planner": os.getenv("CORTEX_MODEL_PLANNER"),
         "embedding_model": os.getenv("CORTEX_EMBEDDING_MODEL"),
         "rag_top_k": os.getenv("CORTEX_RAG_TOP_K"),
+        "rag_init": os.getenv("CORTEX_RAG_INIT"),
         "log_level": os.getenv("CORTEX_LOG_LEVEL"),
         "raw_llm": _env_bool("CORTEX_RAW_LLM"),
         "show_summary": _env_bool("CORTEX_SHOW_SUMMARY"),
@@ -114,6 +116,7 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "model_planner": args.model_planner,
         "embedding_model": args.embedding_model,
         "rag_top_k": args.rag_top_k,
+        "rag_init": getattr(args, "rag_init", None),
         "raw_llm": args.raw_llm,
         "show_summary": args.show_summary,
         "verbose": args.verbose,
@@ -169,6 +172,11 @@ def parse_args() -> argparse.Namespace:
         "--embedding-model",
         default=None,
         help="Ollama embedding model used for knowledge retrieval",
+    )
+    runtime_group.add_argument(
+        "--rag-init",
+        choices=RAG_INIT_MODES,
+        help="Build the knowledge index at startup (eager), on first use (lazy, default), or disable RAG tools.",
     )
     runtime_group.add_argument(
         "--rag-top-k",
@@ -499,6 +507,7 @@ def main():
         knowledge_dir=str(settings["knowledge_dir"]),
         embedding_model=str(settings["embedding_model"]),
         rag_top_k=int(settings["rag_top_k"]),
+        rag_init=settings["rag_init"],
         show_raw_llm=bool(settings["raw_llm"]),
         gpu_resource_policy=GpuResourcePolicy(
             mode=(
