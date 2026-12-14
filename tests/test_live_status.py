@@ -7,7 +7,7 @@ from core.logging.live_status import LiveStatus, format_compact_tokens, format_t
 from core.logging.node_update import NodeUpdate
 from core.logging.renderer import (
     _update_live_status, render_node_update,
-    render_usage_summary,
+    render_startup, render_usage_summary,
 )
 from core.protocol.enums import BrainOutcomeKind, ExecutionStatus, PlannerOutcome
 from core.protocol.models import (
@@ -19,6 +19,60 @@ from core.protocol.models import (
 def status_stream():
     stream = io.StringIO()
     return LiveStatus(stream=stream, refresh_interval=60, enabled=True), stream
+
+
+def test_compact_startup_and_answer_with_measured_footer(monkeypatch, capsys):
+    import sys
+
+    monkeypatch.setattr(sys.stdout, "transcript_color", True, raising=False)
+    render_startup({"workspace": "demo", "model": "local"})
+    assert capsys.readouterr().out == "\x1b[94mCortexNode\x1b[0m  |  local\nWorkspace  demo\n"
+    clock = [10.0]
+    monkeypatch.setattr("core.logging.live_status.time.perf_counter", lambda: clock[0])
+    status = LiveStatus(enabled=False)
+    status.start()
+    answer = "## Findings\nPlain prose\n~~~py\n# comment\n~~~"
+    try:
+        status.add_usage({"total_tokens": 1020}, worker="planner")
+        status.add_usage({"input_tokens": 30, "output_tokens": 7}, worker="brain")
+        render_node_update(NodeUpdate(
+            from_node=None, to_node="controller",
+            finalization_result=FinalizationResult(
+                execution_summary=ExecutionSummary(
+                    execution_id="test", status=ExecutionStatus.COMPLETED, summary_text="Done"),
+                final_answer=answer,
+            ),
+        ))
+        clock[0] += 2.75
+    finally:
+        status.stop()
+    clock[0] += 100
+    render_usage_summary(status)
+    output = capsys.readouterr().out
+    assert status.command_snapshot()["final_answer"] == answer
+    assert "\x1b[94m\u2500\u2500 Answer\x1b[0m\n\x1b[94mFindings\x1b[0m\nPlain prose\n~~~py\n# comment\n~~~" in output
+    assert output.count("Runtime completed") == 1
+    assert output.endswith("Runtime completed\x1b[0m  |  2.75s  |  1,057 tokens\n")
+    assert "[finalizer]" not in output and "[usage]" not in output
+
+
+@pytest.mark.parametrize("arguments,expected", [
+    ({"url": "https://user:private@example.org/pages/1?q=private#fragment"}, "example.org/pages/1"),
+    ({"query": "private", "content": "private"}, ""),
+    ({"path": "\x1b[31mreports/\nfile.txt\x1b[0m"}, "reports/ file.txt"),
+    ({"prompt_id": "job-17"}, "job-17"),
+])
+def test_tool_target_is_allowlisted_and_cleared(arguments, expected):
+    status = LiveStatus(enabled=False)
+    status.update_tool_request(ToolRequest(request_id="test", tool_name="lookup", arguments=arguments))
+    assert status.snapshot().tool_target == expected
+    status.update("brain")
+    assert not status.snapshot().tool_target
+
+
+def test_missing_usage_is_explicit(capsys):
+    render_usage_summary(LiveStatus(enabled=False))
+    assert "tokens unavailable" in capsys.readouterr().out
 
 
 def test_compact_token_formatting():
@@ -117,13 +171,14 @@ def test_normal_live_progress_maps_semantic_workers_and_replaces_stale_detail():
                 ),
             ),
         ), verbose=False)
-        assert (status.stage, status.detail) == ("list_files", "")
+        assert (status.stage, status.detail) == ("list_files", ".")
 
         _update_live_status(NodeUpdate(
             from_node="tools", to_node="capture_tool_output",
             tool_result=object(), tool_name="list_files", active_step_id="step-1",
         ), verbose=False)
-        assert (status.stage, status.detail) == ("list_files", "")
+        assert status.stage == "controller"
+        assert not status.snapshot().tool_target
 
         _update_live_status(NodeUpdate(
             from_node="controller", to_node="finalizer",
@@ -153,7 +208,7 @@ def test_brain_tool_call_only_updates_temporary_status(capsys):
         assert "Calling" not in added
         assert "list_files" in added
         assert "\n" not in added
-        assert (status.stage, status.detail) == ("list_files", "")
+        assert (status.stage, status.detail) == ("list_files", ".")
     finally:
         status.stop()
 
@@ -188,7 +243,7 @@ def test_planner_clarification_question_is_rendered(capsys):
     ))
 
     output = capsys.readouterr().out
-    assert "[planner:clarification_required]" in output
+    assert "Question" in output
     assert "Which MQTT password should I use?" in output
 
 
@@ -205,7 +260,7 @@ def test_tool_output_does_not_guess_brain_invocation(capsys):
             tool_name="list_files", active_step_id="step-1",
         ))
         output = capsys.readouterr().out
-        assert "[tool:list_files]" in output
+        assert "  list_files" in output
         assert (status.stage, status.detail) == ("list_files", "")
     finally:
         status.stop()
@@ -227,7 +282,7 @@ def test_finalizer_output_precedes_finalizer_redraw(capsys):
             ), ai_message=AIMessage(content="Done."),
         ))
         output = capsys.readouterr().out
-        assert output.index("[finalizer]") < output.rindex("finalizer")
+        assert output.index("\n\u2500\u2500 Answer\n") < output.rindex("finalizer")
         assert (status.stage, status.detail) == ("finalizer", "")
     finally:
         status.stop()
@@ -389,7 +444,7 @@ def test_retryable_planner_failure_updates_status_without_permanent_block():
     status.stop()
     output = stream.getvalue()
     assert "retry 2/2" in output
-    assert "[planner:failed]" not in output
+    assert "Planning failed" not in output
 
 
 def test_exhausted_planner_failure_still_renders_permanently(capsys):
@@ -400,7 +455,7 @@ def test_exhausted_planner_failure_still_renders_permanently(capsys):
             failure_category="PROVIDER_FAILURE", message="Planner provider failed",
         ),
     ))
-    assert "[planner:failed]" in capsys.readouterr().out
+    assert "Planning failed" in capsys.readouterr().out
 
 
 def test_terminal_failure_can_print_accumulated_usage(capsys):
@@ -409,7 +464,7 @@ def test_terminal_failure_can_print_accumulated_usage(capsys):
     status.add_usage({"total_tokens": 1100}, worker="planner")
     status.stop()
     render_usage_summary(status)
-    assert capsys.readouterr().out == "\n[usage] planner 1.1k (1) | total 1.1k tok\n"
+    assert capsys.readouterr().out == f"\nRuntime ended  |  {status.snapshot().elapsed_seconds:.2f}s  |  1,100 tokens\n"
 
 
 def test_memory_status_is_temporary_and_cleared_before_session_saved():

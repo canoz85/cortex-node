@@ -9,9 +9,12 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO
+from urllib.parse import urlsplit
+
+from .console import strip_ansi
 
 if TYPE_CHECKING:
-    from core.protocol.models import ExecutionPlan
+    from core.protocol.models import ExecutionPlan, ToolRequest
 
 
 _CURRENT: contextvars.ContextVar["LiveStatus | None"] = contextvars.ContextVar(
@@ -65,6 +68,7 @@ class LiveStatusSnapshot:
     total_tokens: int
     invocation_count: int
     outcome: str
+    tool_target: str = ""
 
 
 class LiveStatus:
@@ -93,6 +97,7 @@ class LiveStatus:
         self._started_at = 0.0
         self._stopped_at = 0.0
         self._active_tool = ""
+        self._tool_target = ""
         self._outcome = ""
         self._final_answer: str | None = None
         self._frame = 0
@@ -111,7 +116,7 @@ class LiveStatus:
             self.stage, self.detail = stage, detail
             self._started_at = time.perf_counter()
             self._stopped_at = 0.0
-            self._active_tool = ""
+            self._active_tool = self._tool_target = ""
             self._outcome = ""
             self._running = True
             self._stop_event.clear()
@@ -126,16 +131,38 @@ class LiveStatus:
     def update(self, stage: str, detail: str = "") -> None:
         with self._lock:
             self.stage, self.detail = str(stage), str(detail or "")
-            self._active_tool = ""
+            self._active_tool = self._tool_target = ""
             if self._running and self.enabled:
                 self.redraw()
 
+    def update_tool_request(self, request: ToolRequest) -> None:
+        """Expose only a target, never free-form prompts, file content or URL credentials."""
+        target = ""
+        for key in ("path", "file", "filename", "file_path", "image_path", "directory",
+                    "resource_id", "source_id", "prompt_id", "job_id", "url"):
+            value = request.arguments.get(key)
+            if isinstance(value, str) and value.strip():
+                target = value.strip()
+                if key == "url" or "://" in target:
+                    try:
+                        url = urlsplit(target)
+                        target = (url.hostname or "") + url.path if url.hostname else ""
+                    except ValueError:
+                        target = ""
+                break
+        self.update_tool(request.tool_name, target)
+
     def update_tool(self, tool_name: str, detail: str = "") -> None:
         """Keep accepted step context visible throughout a tool invocation."""
+        target = " ".join(strip_ansi(detail).split())
+        target = "".join(c for c in target if c.isprintable())
+        if len(target) > 160:
+            target = "\u2026" + target[-159:]
         with self._lock:
-            detail = " · ".join(part for part in (self._brain_step_label, detail) if part)
+            detail = " \u00b7 ".join(part for part in (self._brain_step_label, target) if part)
             self.update(tool_name, detail)
             self._active_tool = tool_name
+            self._tool_target = target
 
     def set_outcome(self, outcome: str) -> None:
         """Record a presentation-only outcome without interpreting final-answer text."""
@@ -167,7 +194,7 @@ class LiveStatus:
                           else self.provider_invocations_by_worker.get(self.stage, 0))
             return LiveStatusSnapshot(
                 stage=self.stage, detail=self.detail, step_label=self._brain_step_label,
-                active_tool=self._active_tool, elapsed_seconds=elapsed,
+                active_tool=self._active_tool, tool_target=self._tool_target, elapsed_seconds=elapsed,
                 total_tokens=self.total_tokens, invocation_count=invocation,
                 outcome=self._outcome,
             )
@@ -199,6 +226,10 @@ class LiveStatus:
                 detail = f"invocation {self._brain_step_invocations}"
                 if self._brain_step_label:
                     detail = f"{self._brain_step_label} · {detail}"
+                # Keep the controller's retry visible during the blocking provider call.
+                if self.stage == "brain" and self.detail.startswith("retry "):
+                    retry = self.detail.partition(" \u00b7 ")[0]
+                    detail = f"{retry} \u00b7 {detail}"
             self.update(worker, detail)
             return invocation
 

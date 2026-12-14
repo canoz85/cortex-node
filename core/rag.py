@@ -369,6 +369,8 @@ class WorkspaceRAG:
             "results": [
                 {
                     "source": match.chunk.path,
+                    "source_type": "knowledge",
+                    "read_tool": "read_knowledge_file",
                     "chunk_index": match.chunk.chunk_index,
                     "score": round(match.score, 6),
                     "content": match.chunk.text,

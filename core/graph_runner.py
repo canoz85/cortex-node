@@ -9,13 +9,14 @@ from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from core.application_session import bounded_recent_conversation
-from core.graph_constants import ANSI_BLUE, ANSI_RESET, MAX_REASONING_STEPS
+from core.graph_constants import MAX_REASONING_STEPS
+from core.logging.console import paint
 from core.graph_messages import (
     ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY,
     conversational_messages,
 )
 from core.logging.node_update import extract_node_update
-from core.logging.renderer import render_node_update
+from core.logging.renderer import render_node_update, render_usage_summary
 from core.logging.live_status import LiveStatus
 from core.logging_utils import get_logger, log_event
 from core.memory.terminal import AcceptedCompletion, CompletedTurnEvidence
@@ -237,6 +238,7 @@ def run_prompt(
             ):
                 break
 
+            live_status.update("async_wait", latest_controller_decision.async_job_id or "")
             events = async_runtime.wake_and_resume(
                 config=graph_config,
                 wake=AsyncExecutionWake(
@@ -250,11 +252,12 @@ def run_prompt(
     finally:
         if owns_live_status:
             live_status.stop()
+            if live_status.snapshot().outcome:
+                render_usage_summary(live_status)
 
     if show_summary and metrics.latest_summary.strip():
-        print(f"\n{ANSI_BLUE}[summary]{ANSI_RESET}")
-        pretty = _pretty_summary_text(metrics.latest_summary)
-        print(f"{ANSI_BLUE}{pretty}{ANSI_RESET}")
+        print("\n" + paint("Summary", "heading"))
+        print(_pretty_summary_text(metrics.latest_summary))
 
     if clarification_sink is not None:
         clarification_sink.clear()

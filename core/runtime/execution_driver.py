@@ -142,6 +142,8 @@ class ExecutionDriver:
                 controller_input,
             )
 
+        from core.logging.live_status import current_live_status
+        status = current_live_status()
         match decision.decision_type:
             case ControllerDecisionType.DISPATCH_PLANNER:
                 self._require_worker(decision, WorkerRole.PLANNER)
@@ -150,6 +152,9 @@ class ExecutionDriver:
                     raise WorkerDispatchError(
                         "DISPATCH_PLANNER requires a PlanningRequest"
                     )
+                if status is not None:
+                    detail = f"retry {request.attempt}/{request.max_attempts}" if request.attempt > 1 else "planning"
+                    status.update("planner", detail)
                 run_authorized = getattr(self._planner, "run_authorized", None)
                 result = (
                     run_authorized(request, execution_state, decision)
@@ -183,6 +188,11 @@ class ExecutionDriver:
                     direct_response=decision.direct_response,
                     coverage_assessment=controller_input.coverage_assessment,
                 )
+                if status is not None:
+                    detail = ""
+                    if decision.reason == "retry_step" and decision.retry is not None:
+                        detail = f"retry {decision.retry.retry_count}/{decision.retry.max_retries}"
+                    status.update("brain", detail)
                 run_authorized = getattr(self._brain, "run_authorized", None)
                 result = (
                     run_authorized(brain_input, execution_state, decision)
@@ -221,8 +231,6 @@ class ExecutionDriver:
                 except DuplicateSuccessfulCall as exc:
                     raise WorkerDispatchError(str(exc)) from exc
                 selected_tool_runtime = tool_runtime or self._tool_runtime
-                from core.logging.live_status import current_live_status
-                status = current_live_status()
                 if status is not None:
                     active_step = execution_state.protocol_visible.active_step
                     status.set_brain_step_context(
@@ -230,13 +238,7 @@ class ExecutionDriver:
                         plan=plan,
                         step_id=active_step.step_id if active_step is not None else None,
                     )
-                    detail = ""
-                    for key in ("path", "file", "filename"):
-                        value = request.arguments.get(key)
-                        if isinstance(value, str) and value:
-                            detail = value[:60]
-                            break
-                    status.update_tool(request.tool_name, detail)
+                    status.update_tool_request(request)
                 execute_authorized = getattr(
                     selected_tool_runtime, "execute_authorized", None
                 )

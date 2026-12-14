@@ -92,7 +92,13 @@ class LangChainPlannerProvider:
     ) -> PlannerProposal:
         status = current_live_status()
         if status is not None:
-            status.update("planner", "planning")
+            attempt = messages[0].attempt if messages else None
+            if attempt and attempt > 1:
+                previous = status.snapshot()
+                if previous.stage != "planner" or not previous.detail.startswith(f"retry {attempt}/"):
+                    status.update("planner", f"retry {attempt}")
+            else:
+                status.update("planner", "planning")
         provider_messages = [
             (
                 HumanMessage(content=message.content)

@@ -45,6 +45,28 @@ def _records(monkeypatch, tmp_path, name):
     return path
 
 
+def test_planner_retry_remains_visible_during_provider_call(monkeypatch, tmp_path):
+    from core.logging.live_status import LiveStatus
+    from core.planner import PlannerMessage
+
+    _records(monkeypatch, tmp_path, "retry.jsonl")
+    status = LiveStatus(enabled=False)
+    llm = LLM(None)
+
+    def invoke(messages):
+        assert (status.stage, status.detail) == ("planner", "retry 2/2")
+        return {"raw": AIMessage(content=""), "parsed": PlannerProposal.model_validate(PROPOSAL),
+                "parsing_error": None}
+
+    llm.structured.invoke = invoke
+    status.start("planner", "retry 2/2")
+    try:
+        provider = LangChainPlannerProvider(planner_llm=llm, show_raw_llm=False)
+        provider.generate((PlannerMessage("system", "Plan", "exec", ("list_files",), attempt=2),))
+    finally:
+        status.stop()
+
+
 def test_planner_provider_writes_one_plan_exchange(monkeypatch, tmp_path, capsys):
     raw = AIMessage(content=json.dumps(PROPOSAL), response_metadata={"model": "planner"})
     llm = LLM({

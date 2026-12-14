@@ -125,7 +125,7 @@ def test_default_does_not_retain_redundant_plan_and_tool_request_blocks(capsys):
     })
 
     output = capsys.readouterr().out
-    assert output == ""
+    assert output == "\n\u2500\u2500 Plan\n  1. Retrieve file list  (list_files)\n  2. Explain the findings\n\n"
 
 
 def test_default_renders_direct_portable_tool_result_without_large_payload(capsys):
@@ -149,7 +149,7 @@ def test_default_renders_direct_portable_tool_result_without_large_payload(capsy
     })
 
     output = capsys.readouterr().out
-    assert "[tool:read_file]" in output
+    assert "  read_file" in output
     assert "OK — Read file:" in output
     assert len(output.splitlines()) == 1
     assert "Read file: anomaly_detection.py" in output
@@ -177,7 +177,7 @@ def test_default_uses_tool_owned_write_message_without_tool_specific_logger(caps
     })
 
     output = capsys.readouterr().out
-    assert "[tool:write_file]" in output
+    assert "  write_file" in output
     assert "Wrote 42 characters to report.txt" in output
     assert "private written content" not in output
 
@@ -198,7 +198,7 @@ def test_default_tool_result_has_safe_generic_fallback(capsys):
     })
 
     output = capsys.readouterr().out
-    assert "[tool:custom_tool]" in output
+    assert "  custom_tool" in output
     assert "Completed." in output
     assert "payload must not be logged" not in output
 
@@ -257,7 +257,7 @@ def test_default_preserves_finalizer_attribution(capsys):
     })
 
     output = capsys.readouterr().out
-    assert "[finalizer]" in output
+    assert "\n\u2500\u2500 Answer\n" in output
     assert answer in output
 
 
@@ -276,7 +276,7 @@ def test_tool_result_is_one_explicit_status_line(capsys, success, message, expec
     )})
     output = capsys.readouterr().out
     assert expected in output
-    assert "[tool:read_file] [list]" in output
+    assert "  read_file [list]" in output
     assert len(output.splitlines()) == 1
 
 
@@ -307,10 +307,10 @@ def test_terminal_console_reports_runtime_status_without_claiming_fulfillment(ca
     # The authoritative answer must also render without a mirrored AIMessage.
     render({"finalization_result": result})
     output = capsys.readouterr().out
-    assert f"[runtime:{status.value}] Runtime {status.value}." in output
+    assert output.endswith(f"Runtime {status.value}\n")
     assert output.count(answer) == 1
     if status == ExecutionStatus.COMPLETED:
-        assert "Request outcome is described in the final answer." in output
+        assert "Request outcome is described in the final answer." not in output
     assert "SUCCESS" not in output and "DONE" not in output
     assert result.model_dump(mode="json") == before
 
@@ -323,8 +323,8 @@ def test_completed_runtime_with_final_answer_rendering_error_is_explicit(capsys)
         final_answer_error="RuntimeError: private provider diagnostics")
     render({"finalization_result": result})
     output = capsys.readouterr().out
-    assert "[runtime:completed]" in output
-    assert "Final answer unavailable: rendering failed." in output
+    assert "Runtime completed, answer unavailable" in output
+    assert "Answer unavailable" in output
     assert "private provider diagnostics" not in output
     assert output.count(result.final_answer) == 1
 

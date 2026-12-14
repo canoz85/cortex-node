@@ -86,11 +86,17 @@ def test_commands_dispatch_locally_and_help_uses_registry(monkeypatch):
                                       ('/copy extra', 'Usage: /copy'), ('/extra', None)]:
                 # Real Alt+Enter key processing, including multiline rejection.
                 pipe.send_text(command + '\x1b\r')
-                await until(lambda expected=expected: not shell.editor.text and (expected is None or expected in output.text))
+                if command in ('/unknown', '/copy extra'):
+                    await until(lambda expected=expected: expected in output.text)
+                    assert shell.editor.text == command
+                    pipe.send_text('\x03')
+                await until(lambda: not shell.editor.text)
+                if expected:
+                    await until(lambda expected=expected: expected in output.text)
             await until(lambda: seen == ['extra'])
             assert not shell.running and shell.worker is None and shell.live_status is None
             assert shell.editor.buffer.history.get_strings() == []
-            assert 'You>' not in output.text
+            assert '\nYou\n' not in output.text
             pipe.send_text('draft\rsecond')
             await until(lambda: shell.editor.text == 'draft\nsecond')
             pipe.send_text('\x03')
@@ -144,11 +150,32 @@ def test_copy_uses_successful_finalizer_only_and_preserves_markdown(monkeypatch,
                 await until(lambda: not shell._local_tasks)
                 await shell.flush_output()
             assert copied == [answer, answer, answer]
-            assert 'No successfully rendered Finalizer answer' in output.text
-            assert ('copy failed' if clipboard_error else 'Finalizer answer copied.') in output.text
+            assert 'No answer available to copy' in output.text
+            assert ('copy failed' if clipboard_error else 'Answer copied.') in output.text
             assert 'sensitive backend error' not in output.text
         finally:
             await finish(shell, task)
+
+    with create_pipe_input() as pipe:
+        asyncio.run(scenario(pipe))
+
+
+def test_path_prompt_survives_busy_submission_and_runs_verbatim():
+    prompt = '/src/core/tui.py\nExplain this file.\n  Keep indentation.'
+    received = []
+
+    async def scenario(pipe):
+        shell = CortexTUI(lambda text, status: received.append(text), input=pipe, output=RecordingOutput())
+        shell.editor.text = prompt
+        shell.running = True
+        assert not shell.submit()
+        assert shell.editor.text == prompt
+        shell.running = False
+        assert shell.submit()
+        await shell.worker
+        assert received == [prompt]
+        assert shell.editor.buffer.history.get_strings() == [prompt]
+        assert shell.editor.text == ''
 
     with create_pipe_input() as pipe:
         asyncio.run(scenario(pipe))
@@ -222,8 +249,8 @@ def test_clear_orders_output_preserves_active_turn_and_redraws():
             assert shell.app.layout.container.align.value == 'BOTTOM'
             screen = shell.app.renderer.last_rendered_screen
             row = ''.join(cell.char for cell in screen.data_buffer[screen.height - 1].values())
-            assert 'RUNNING' in row
-            assert shell.editor.window.render_info.window_height == 5
+            assert 'Running' in row
+            assert shell.editor.window.render_info.window_height == 2
             release.set()
             await until(lambda: not shell.running)
             await shell.flush_output()
@@ -262,7 +289,7 @@ def test_style_plain_color_and_ansi_stripping(monkeypatch):
     monkeypatch.delenv('NO_COLOR', raising=False)
     monkeypatch.delenv('TERM', raising=False)
     colored = TerminalStyle(output).summary('Heading', [('Total', 42)])
-    assert '\x1b[96m' in colored
+    assert '\x1b[94m' in colored
     monkeypatch.setenv('NO_COLOR', '')
     plain = TerminalStyle(output).summary('Heading', [('Total', 42)])
     assert plain == strip_ansi(colored)

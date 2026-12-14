@@ -93,7 +93,7 @@ def test_authorized_success_finalizer_owns_answer_summary_and_preserves_route(ca
         value=update,
     ))
     presentation = capsys.readouterr().out
-    assert "[finalizer]" in presentation
+    assert "\n\u2500\u2500 Answer\n" in presentation
     assert "[brain]" not in presentation
 
 

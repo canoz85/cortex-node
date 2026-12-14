@@ -18,7 +18,8 @@ from core.graph_messages import (
 )
 from core.planner_memory import project_planner_memory
 from core.logging_utils import configure_logging, get_logger
-from core.logging.renderer import render_system_message, render_usage_summary
+from core.logging.console import paint
+from core.logging.renderer import render_startup, render_system_message, render_usage_summary
 from core.logging.live_status import LiveStatus
 
 from core.graph import build_app, run_prompt
@@ -425,7 +426,6 @@ def save_session(
 
         if live_status is not None:
             live_status.stop()
-        render_system_message("Session saved.")
 
     except Exception as e:
         if live_status is not None:
@@ -439,11 +439,18 @@ def save_session(
 def tui_session_status(settings: dict, session: ApplicationSession | None) -> list[tuple[str, object]]:
     """Allowlisted display metadata only; never serialize configuration or history."""
     rows = [('Provider', 'Ollama')]
-    for label, key in (('Brain / Finalizer model', 'model'),
+    for label, key in (('Main model', 'model'),
                        ('Planner model', 'model_planner'),
-                       ('Embedding model', 'embedding_model')):
+                       ('Embedding model', 'embedding_model'),
+                       ('Verifier model', 'model_verifier'),
+                       ('Workspace', 'workspace'),
+                       ('Knowledge', 'knowledge_dir')):
         if settings.get(key):
             rows.append((label, settings[key]))
+    rows.extend([
+        ('GPU telemetry', 'observe-only' if settings.get('gpu_telemetry') else 'disabled'),
+        ('GPU handoff', 'single-GPU verified' if settings.get('gpu_handoff') else 'disabled'),
+    ])
     if settings.get('memory_llm_enabled'):
         rows.append(('Memory model', settings.get('model_planner', 'Unavailable')))
     if settings.get('session_file'):
@@ -503,20 +510,7 @@ def main():
         ),
     )
 
-    print("--- CortexNode initialized ---")
-    print(f"Model: {settings['model']}")
-    print(f"Planner Model: {settings['model_planner']}")
-    print(f"Verifier Model: {settings.get('model_verifier', settings['model_planner'])}")
-    print(f"Sandbox: {settings['workspace']}")
-    print(f"Knowledge: {settings['knowledge_dir']}")
-    print(
-        "GPU telemetry: "
-        f"{'observe-only' if settings['gpu_telemetry'] else 'disabled'}"
-    )
-    print(
-        "GPU handoff: "
-        f"{'single-GPU verified' if settings['gpu_handoff'] else 'disabled'}"
-    )
+    render_startup(settings)
     logger.info(
         "CortexNode initialized",
         extra={
@@ -576,7 +570,7 @@ def main():
                 maintenance_end_turn=session.maintenance_end_turn,
                 last_enrichment_status=session.last_enrichment_status,
             )
-            render_usage_summary(live_status)
+            live_status.set_outcome("Waiting for clarification")
             return pending_clarification.prompt
         pending_clarification = None
         live_status.update("memory", "saving session")
@@ -646,7 +640,6 @@ def main():
             last_enrichment_status=enrichment_status,
         )
         save_session(settings["session_file"], session, live_status=live_status)
-        render_usage_summary(live_status)
         for message in reversed(history):
             if (
                 getattr(message, "type", "") == "ai"
@@ -657,7 +650,7 @@ def main():
         raise RuntimeError("run_prompt completed without an accepted final answer")
 
     def read_user_prompt() -> str | None:
-        first_line = input("\nYou> ")
+        first_line = input("\n" + paint("You", "heading") + " > ")
 
         command = first_line.strip().lower()
 
@@ -688,8 +681,12 @@ def main():
         live_status.start("planner")
         try:
             return _complete_turn(user_prompt, live_status)
+        except Exception:
+            live_status.set_outcome("Runtime failed")
+            raise
         finally:
             live_status.stop()
+            render_usage_summary(live_status)
 
     try:
 
@@ -712,7 +709,7 @@ def main():
         if run_interactive_tui(complete_turn, settings, session_provider=lambda: session):
             return
 
-        print("Interactive mode: type 'exit' to quit.")
+        print("/multi for multiline input  |  exit to quit")
         while True:
             try:
                 user_prompt = read_user_prompt()

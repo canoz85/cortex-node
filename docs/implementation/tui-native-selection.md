@@ -3,7 +3,7 @@
 ## Current architecture
 
 `CortexTUI` uses a normal-buffer prompt_toolkit `Application` containing only a
-fixed five-line multiline editor and a live status row. It does not enter the
+multiline editor and a live status row. It does not enter the
 alternate screen, enable mouse reporting, render an output pane, or own output
 scrolling/focus. The host terminal owns wheel scrolling, ordinary drag selection,
 Copy, scrollback navigation, retention, and follow behavior.
@@ -42,9 +42,11 @@ or the library's normal prompt editor; CortexNode adds no output bindings.
 
 Browsing host scrollback can move the editor out of view. The editor and toolbar
 remain intact at the live end; return to the bottom before typing. History
-retention and copy shortcuts depend on host configuration. The editor occupies a
-fixed five-line region at the bottom of the live content, not a separate pinned
-viewport while browsing old terminal history.
+retention and copy shortcuts depend on host configuration. The editor grows
+from two to six rows, counting wrapped lines. Short terminals reserve space for
+the border and status row. Longer drafts scroll inside the editor. A blocked
+submission keeps the draft in place and shows a temporary notice. The user
+must submit again after the active turn finishes.
 
 ## Windows VS Code validation
 
