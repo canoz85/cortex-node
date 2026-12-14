@@ -324,6 +324,9 @@ def test_run_prompt_reenters_runtime_only_for_await_decision():
             self.calls: list[tuple[dict, AsyncExecutionWake]] = []
 
         def wake_and_resume(self, *, config, wake):
+            from core.logging.live_status import current_live_status
+            snap = current_live_status().snapshot()
+            assert (snap.stage, snap.detail) == ("async_wait", wake.async_job_id)
             self.calls.append((config, wake))
             return iter([
                 {"brain": {"messages": [AIMessage(content="Finished.")]}},

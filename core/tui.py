@@ -22,14 +22,13 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.containers import VerticalAlign
-from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.widgets import Frame, TextArea
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.styles import DynamicStyle, Style
 from prompt_toolkit.layout import HSplit, VSplit, Layout, Window
 
 from core.logging.live_status import LiveStatus, format_token_count
-from core.terminal_style import TerminalStyle
+from core.terminal_style import TerminalStyle, strip_ansi
 from core.tui_commands import LocalCommands
 
 USE_SWEEP_BORDER = True
@@ -119,8 +118,10 @@ class CortexTUI:
         self._printing = False
         self._closing = False
         self._render_size = None
+        self._editor_rows = 2
+        self._blocked_until = 0.0
         self.editor = TextArea(
-            multiline=True, height=Dimension.exact(5), wrap_lines=True,
+            multiline=True, height=lambda: self._editor_rows, wrap_lines=True,
             history=InMemoryHistory(), name="prompt", style="class:prompt-area",
         )
         bindings = KeyBindings()
@@ -171,6 +172,7 @@ class CortexTUI:
         )
         self.stream = TerminalStream()
         self.command_style = TerminalStyle(self.app.output)
+        self.stream.transcript_color = self.command_style.enabled
         self.commands = LocalCommands(self)
 
     def start_local_task(self, coroutine) -> None:
@@ -180,6 +182,14 @@ class CortexTUI:
 
     def _prepare_render(self, app: Application) -> None:
         size = app.output.get_size()
+        # Measure wrapped content once per frame, including the cursor cell.
+        # PTK owns scrolling and cursor visibility beyond the available rows.
+        limit = max(2, min(6, size.rows - 3))  # Two borders and the toolbar.
+        rows = self.editor.control.preferred_height(
+            width=max(1, size.columns - 2), max_available_height=limit,
+            wrap_lines=True, get_line_prefix=None,
+        )
+        self._editor_rows = max(2, min(limit, rows or 2))
         previous_size = self._render_size
         self._render_size = size
         if (previous_size is not None and size != previous_size
@@ -238,12 +248,20 @@ class CortexTUI:
 
     def _border_geometry(self):
         width = max(1, self.app.output.get_size().columns)
-        height = 5
+        height = self._editor_rows
 
-        title = " Prompt · Enter: newline · F2 / Alt-Enter: submit "
-        title_width = max(0, width - 4)
-        if len(title) > title_width:
-            title = title[:title_width - 1] + "…" if title_width else ""
+        # Keep complete shortcuts on the border, leaving the toolbar for live metrics.
+        label = "Draft" if self.running else "Prompt"
+        hints = ["Ctrl+\u2191/\u2193 history"]
+        if self.editor.text:
+            hints.append("Ctrl+C clear draft")
+        if self.running:
+            hints.append("Enter newline" if self.editor.text else "/status")
+        title = f" {label} " if width >= len(label) + 6 else ""
+        for hint in hints:
+            candidate = f"{title}\u00b7 {hint} "
+            if get_cwidth(candidate) <= width - 4:
+                title = candidate
 
         title_start = max(1, (width - len(title)) // 2)
         title_end = title_start + len(title)
@@ -364,7 +382,7 @@ class CortexTUI:
                 lambda: self._vertical_border_text(left=True)
             ),
             width=1,
-            height=Dimension.exact(5),
+            height=lambda: self._editor_rows,
         )
 
         right_border = Window(
@@ -372,7 +390,7 @@ class CortexTUI:
                 lambda: self._vertical_border_text(left=False)
             ),
             width=1,
-            height=Dimension.exact(5),
+            height=lambda: self._editor_rows,
         )
 
         top_border = Window(
@@ -425,71 +443,100 @@ class CortexTUI:
             "frame": f"fg:{frame_color}",
             "prompt-area": "bg:#24272e fg:#e5e7eb",
             "status-running": "fg:#22d3ee bold",
-            "status-idle": "fg:#6b7280",
+            "status-idle": "fg:#93c5fd",
 
         })
 
-    def _format_status_fragments(self, parts: list[str]):
-        fragments = []
+    @staticmethod
+    def _fit_status(text: str, width: int, *, tail: bool = False) -> str:
+        """Clip by terminal cells, keeping the filename end of a long target."""
+        if width <= 0:
+            return ""
+        if get_cwidth(text) <= width:
+            return text
+        remaining = width - 1
+        chars = []
+        for char in reversed(text) if tail else text:
+            remaining -= get_cwidth(char)
+            if remaining < 0:
+                break
+            chars.append(char)
+        return "\u2026" + "".join(reversed(chars)) if tail else "".join(chars) + "\u2026"
 
-        for index, part in enumerate(parts):
-            if index > 0:
-                fragments.append(("class:status-separator", " · "))
-
-            if index == 0:
-                style = (
-                    "class:status-running"
-                    if self.running
-                    else "class:status-idle"
-                )
-                fragments.append((style, part))
-            else:
-                fragments.append(("", part))
-
-        return fragments
-
-    def status_text(self) -> str:
+    def status_text(self) -> list[tuple[str, str]]:
+        width = max(0, self.app.output.get_size().columns)
         mode = "Emacs"
         if self.app.editing_mode == EditingMode.VI:
             mode = f"Vi {self.app.vi_state.input_mode.name.lower()}"
-        parts = ["RUNNING" if self.running else "IDLE"]
-        step_index = None
-        snapshot = self.live_status.snapshot() if self.live_status is not None else None
-        if self.running and self.live_status is not None:
-            phases = {"planner": "Planning", "brain": "Executing",
-                      "finalizer": "Preparing answer", "memory": "Saving session",
-                      "controller": "Coordinating"}
-            phase = phases.get(snapshot.stage, "Executing")
-            parts.append(phase)
-            if snapshot.step_label and (snapshot.active_tool or snapshot.stage in {"brain", "controller"}):
-                step_index = len(parts)
-                parts.append(snapshot.step_label.replace("plan step ", "Step ", 1))
-            if snapshot.active_tool:
-                parts.append(snapshot.active_tool)
-            elif snapshot.stage:
-                if snapshot.stage not in phases:
-                    parts.append(snapshot.stage)
-                detail = snapshot.detail.removeprefix(snapshot.step_label).strip(" ·")
-                if detail and not detail.startswith("invocation ") and detail not in {"planning", "routing"}:
-                    parts.append(detail)
-            parts.append(f"{snapshot.elapsed_seconds:.1f}s")
-            if snapshot.invocation_count:
-                parts.append(f"call {snapshot.invocation_count}")
+        separator = " \u00b7 " if width >= 50 else " "
+        gap = get_cwidth(separator)
+        if not self.running:
+            editing = bool(self.editor.text)
+            parts = ["Exiting" if self.exit_when_idle else "Editing" if editing else "Ready"]
+            send = "Alt+Enter/F2 send" if width >= 50 else "F2 send"
+            hints = (send, "Enter newline", mode, "/help") if editing else (
+                send, "/help", "Ctrl+Q quit", mode, "Enter newline"
+            )
+            for hint in hints:
+                if get_cwidth(separator.join([*parts, hint])) <= width:
+                    parts.append(hint)
         else:
-            parts.append(self.last_outcome)
-        if snapshot is not None and snapshot.total_tokens:
-            parts.append(format_token_count(snapshot.total_tokens))
-        parts.append(mode)
-        if self.exit_when_idle:
-            parts.append("exiting after turn")
-        # Keep live metrics on-screen on narrower terminals by shortening the title.
-        width = self.app.output.get_size().columns
-        if step_index is not None:
-            step = parts[step_index]
-            while len(step) > 12 and get_cwidth(" · ".join(parts)) > width:
-                step = step[:-1]
-                parts[step_index] = step + "…"
-        return self._format_status_fragments(parts)
+            snap = self.live_status.snapshot()
+            phase = {"planner": "Planner", "brain": "Brain", "finalizer": "Finalizer",
+                     "memory": "Saving session", "controller": "Controller",
+                     "async_wait": "Async wait"}.get(snap.stage, "Running")
+            target = ""
+            blocked = time.monotonic() < self._blocked_until
+            if blocked:
+                phase = "Busy - not sent" if width < 60 else "Busy - draft kept, send after this turn"
+            elif snap.active_tool:
+                phase = "Tool " + snap.active_tool
+                target = snap.tool_target
+            elif snap.stage == "async_wait":
+                target = snap.detail
+            elif snap.detail.startswith("retry "):
+                phase += " " + snap.detail.partition(" \u00b7 ")[0]
+
+            # Reserve elapsed time and recorded usage. Prioritize activity and
+            # target over the step title, provider call count and editor mode.
+            metrics = [f"{snap.elapsed_seconds:.1f}s"]
+            if snap.total_tokens:
+                metrics.append(format_token_count(snap.total_tokens))
+            if self.exit_when_idle:
+                metrics.insert(0, "Exit pending" if width >= 60 else "Exit")
+            room = width - get_cwidth(separator.join(metrics)) - gap
+            phase = " ".join(strip_ansi(phase).split())
+            target = " ".join(strip_ansi(target).split())
+            if target and room >= 12:
+                reserve = min(9, get_cwidth(target), (room - gap) // 2)
+                phase = self._fit_status(phase, room - gap - reserve)
+                target = self._fit_status(target, room - gap - get_cwidth(phase), tail=True)
+                parts = [phase, target]
+            else:
+                parts = [self._fit_status(phase, room)]
+            room -= get_cwidth(separator.join(parts))
+            step = ""
+            if not blocked and snap.step_label and (
+                snap.active_tool or snap.stage in {"brain", "controller", "async_wait"}
+            ):
+                step = strip_ansi(snap.step_label).replace("plan step ", "Step ", 1)
+            reserve = min(get_cwidth(step), 13) + gap if step else 0
+            extras = [f"call {snap.invocation_count}"] if snap.invocation_count and not blocked else []
+            if not blocked and (not target or room >= get_cwidth(step) + get_cwidth(mode) + 2 * gap):
+                extras.append(mode)
+            for extra in extras:
+                cost = gap + get_cwidth(extra)
+                if room >= reserve + cost:
+                    metrics.append(extra)
+                    room -= cost
+            if step and room >= reserve:
+                parts.append(self._fit_status(step, room - gap))
+            parts.extend(metrics)
+
+        style = "class:status-running" if self.running else "class:status-idle"
+        first = self._fit_status(parts[0], width)
+        rest = "".join(separator + part for part in parts[1:])
+        return [(style, first), ("", self._fit_status(rest, width - get_cwidth(first)))]
 
     def _write_terminal(self, text: str) -> None:
         # Called only with the editor suspended (or after it has exited).
@@ -542,18 +589,25 @@ class CortexTUI:
     def submit(self) -> bool:
         """Submit exactly one multiline draft; drafts remain editable while busy."""
         prompt = self.editor.text
-        if prompt.lstrip().startswith('/') and not self._closing:
-            self.commands.dispatch(prompt)
-            self.editor.buffer.reset()
-            return True
-        if self.running or not prompt.strip() or self.exit_when_idle:
+        if not self._closing and prompt.lstrip().startswith('/'):
+            handled = self.commands.dispatch(prompt)
+            if handled is not None:
+                if handled:
+                    self.editor.buffer.reset()
+                return handled
+        if not prompt.strip() or self.exit_when_idle:
+            return False
+        if self.running:
+            self._blocked_until = time.monotonic() + 2.0
+            self.app.invalidate()
             return False
         if prompt.strip().lower() in {"exit", "quit"}:
             self.request_exit()
             return False
         self.editor.buffer.append_to_history()
         self.editor.buffer.reset()
-        self.stream.write(f"\nYou> {prompt}\n")
+        heading = self.command_style.paint("You", "heading")
+        self.stream.write(f"\n{heading}\n{strip_ansi(prompt)}\n")
         self.running = True
         self.live_status = LiveStatus(enabled=False)
         self.worker = asyncio.create_task(self._execute(prompt, self.live_status))
@@ -572,6 +626,7 @@ class CortexTUI:
             if answer is not None:
                 self.latest_final_answer = answer
             self.running = False
+            self._blocked_until = 0.0
             self.app.invalidate()
             if self.exit_when_idle and self.app.is_running:
                 self.request_exit()
@@ -629,4 +684,5 @@ class CortexTUI:
                     await self._printer
 
     def run(self) -> None:
+        print("/help for commands  |  Alt+Enter or F2 to send")
         asyncio.run(self.run_async())

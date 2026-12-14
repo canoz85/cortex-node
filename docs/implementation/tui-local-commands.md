@@ -5,10 +5,15 @@ commands also work while an execution is running. They do not enter prompt
 history, invoke the agent, or save the session. Normal application shutdown
 still uses the existing session-save behavior.
 
+Unknown single-line commands and invalid arguments leave the draft in place
+for editing. A path such as /src/main.py or a multiline request beginning with
+a slash is submitted as an ordinary prompt unless its first word is a registered
+command.
+
 `core/tui_commands.py` owns the command registry. Register a `Command` with its
 name, description, handler and optional usage string; `/help` reads this registry
-automatically. The current commands take no arguments. Styling is isolated in
-`core/terminal_style.py`; `NO_COLOR`, a dumb terminal, or monochrome output
+automatically. The current commands take no arguments. Command styling shares the
+transcript palette in `core/logging/console.py`. `NO_COLOR`, a dumb terminal, or monochrome output
 disables command colors.
 
 `/copy` uses the raw successful Finalizer render recorded by the logging

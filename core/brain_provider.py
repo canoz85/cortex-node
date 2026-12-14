@@ -8,6 +8,7 @@ from functools import partial
 from typing import Callable
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.tools import BaseTool
 from pydantic import ValidationError
 from pydantic.v1 import ValidationError as LegacyValidationError
 
@@ -23,7 +24,7 @@ from core.brain_search import EvidenceSearch, SearchLimit, SEARCH_ACTION, SEARCH
 
 from core.debug import log_llm_exchange
 from core.logging.live_status import add_response_usage, begin_provider_invocation, set_brain_step_context
-from tools.registry import ToolRegistry, get_tool_argument_schema
+from tools.registry import ToolRegistry, get_tool_argument_schema, get_tool_definition
 from core.brain_batch_policy import (
     MAX_BATCH_CALLS, batch_call_limit, is_oversized_tool_batch, validate_tool_batch,
 )
@@ -839,6 +840,27 @@ def _resolve_authorized_tools(
     return authorized_names, authorized_tools
 
 
+def _native_tool(tool):
+    """Replace only the binding description. Validation and dispatch use the original tool."""
+    definition = get_tool_definition(tool.name)
+    if not isinstance(tool, BaseTool) or definition is None or definition.planning is None:
+        return tool
+
+    semantics = definition.planning
+    lines = [semantics.purpose]
+    for label, text in (
+        ("Returns", "; ".join(semantics.outputs)),
+        ("Limits", "; ".join(semantics.limits)),
+        ("Pagination", semantics.pagination),
+        ("Async", semantics.async_kind),
+        ("Use when", semantics.use_when),
+        ("Avoid when", semantics.avoid_when),
+    ):
+        if text:
+            lines.append(f"{label}: {text}")
+    return tool.model_copy(update={"description": "\n".join(lines)})
+
+
 def _to_provider_messages(
     messages: tuple[BrainMessage, ...],
 ) -> list:
@@ -902,7 +924,8 @@ class LangChainBrainProvider:
             )))
             inspection = EvidenceInspection(brain_input)
             inspection.bind_messages(provider_messages)
-            llm = self.brain_llm.bind_tools([*authorized_tools, *LIFECYCLE_ACTION_SCHEMAS, INSPECTION_SCHEMA, SEARCH_SCHEMA])
+            native_tools = [_native_tool(tool) for tool in authorized_tools]
+            llm = self.brain_llm.bind_tools([*native_tools, *LIFECYCLE_ACTION_SCHEMAS, INSPECTION_SCHEMA, SEARCH_SCHEMA])
             begin_provider_invocation(worker="brain")
             raw = llm.invoke(provider_messages)
             add_response_usage(raw, worker="brain")

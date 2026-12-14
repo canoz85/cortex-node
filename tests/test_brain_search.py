@@ -91,6 +91,44 @@ def test_malformed_search_arguments_fail_closed(arguments):
     assert search.search(arguments)["error"] == "invalid_search_arguments"
 
 
+def test_omitted_limit_is_bounded_and_preserves_identity_and_repeat_guard():
+    ctx, inspection, search, display = setup_search({"body": "word " * 2000})
+    before = ctx.model_dump_json()
+    arguments = args(display, "word")
+    del arguments["max_matches"]
+    result = search.search(arguments)
+    assert result == EvidenceSearch(inspection).search(dict(arguments, max_matches=3))
+    assert len(result["matches"]) == 3 and result["omitted_match_count"] == 1997
+    assert result["evidence_ref"] == display["evidence_ref"]
+    assert search.search(args(display, "word"))["error"] == "repeated_evidence_search"
+    assert "max_matches" not in arguments and ctx.model_dump_json() == before
+
+
+def test_missing_fields_and_unexpected_arguments_are_actionable_and_budgeted():
+    _, _, search, display = setup_search()
+    missing = search.search({"evidence_ref": display["evidence_ref"]})
+    assert missing["missing"] == ["path", "query"]
+    assert all(name in missing["message"] for name in missing["missing"])
+    extra = search.search(args(display, unexpected=True))
+    assert extra["error"] == "invalid_search_arguments" and "only" in extra["message"]
+    assert search.rounds == 2
+    assert search.characters == sum(len(json.dumps(item)) for item in (missing, extra))
+
+
+def test_search_distinguishes_display_path_from_object_and_canonical_string():
+    _, _, search, display = setup_search({"results": [{"content": "example " * 2000}]})
+    base = {"evidence_ref": display["evidence_ref"], "query": "example"}
+    canonical = ["result", "data", "results", 0]
+    invalid = search.search(dict(base, path=["results", 0]))
+    container = search.search(dict(base, path=canonical))
+    assert invalid["error"] == "invalid_evidence_path"
+    assert container["error"] == "non_searchable_evidence_value"
+    assert invalid["message"] != container["message"]
+    for error in (invalid, container):
+        assert error["valid_searchable_paths"] == [canonical + ["content"]]
+    assert search.search(dict(base, path=canonical + ["content"]))["ok"]
+
+
 def test_unknown_and_expired_refs_fail_closed_without_extending_lifetime():
     ctx, _, search, display = setup_search()
     assert search.search(args(display))["ok"]
@@ -283,6 +321,7 @@ def test_search_schema_and_results_cross_native_provider_boundary():
                         if m["content"].startswith("Execution evidence v1:"))
             display, = json.loads(view.split("\n", 1)[1])["current_attempts"]
             action, arguments = SEARCH_ACTION, args(display, "hidden")
+            del arguments["max_matches"]
         else:
             detail = json.loads(request["messages"][-1]["content"].split("\n", 1)[1])
             assert detail["ok"] and detail["matches"][0]["start"] == 7000
@@ -297,4 +336,7 @@ def test_search_schema_and_results_cross_native_provider_boundary():
     schema = next(t["function"] for t in requests[0]["tools"] if t["function"]["name"] == SEARCH_ACTION)
     assert set(schema["parameters"]["properties"]) == {"evidence_ref", "path", "query", "max_matches"}
     assert schema["parameters"]["required"] == SEARCH_SCHEMA["function"]["parameters"]["required"]
+    assert "max_matches" not in schema["parameters"]["required"]
+    assert SEARCH_SCHEMA["function"]["parameters"]["properties"]["max_matches"]["default"] == 3
+    assert "Defaults to 3" in schema["parameters"]["properties"]["max_matches"]["description"]
     assert result.tool_request is None

@@ -20,7 +20,7 @@ class LocalCommands:
     def __init__(self, shell):
         self.shell = shell
         self.registry: dict[str, Command] = {}
-        self.register(Command('/copy', 'Copy the latest Finalizer answer.', self.copy))
+        self.register(Command('/copy', 'Copy the latest answer.', self.copy))
         self.register(Command('/status', 'Show runtime, models and available usage.', self.status))
         self.register(Command('/help', 'List local commands and usage.', self.help))
         self.register(Command('/clear', 'Clear terminal display; keep the session.', self.clear))
@@ -28,18 +28,22 @@ class LocalCommands:
     def register(self, command: Command) -> None:
         self.registry[command.name] = command
 
-    def dispatch(self, text: str) -> bool:
+    def dispatch(self, text: str) -> bool | None:
+        """Return True to clear, False to keep editing, or None for an agent prompt."""
         if not text.lstrip().startswith('/'):
-            return False
+            return None
         name, *args = text.strip().split(maxsplit=1)
         command = self.registry.get(name)
         if command is None:
+            if '/' in name[1:] or '\n' in text.strip():
+                return None
             self.message('Unknown command. Type /help for available commands.', 'warning')
         elif args:
             self.message(f'Usage: {command.usage or command.name}', 'warning')
         else:
             command.handler()
-        return True
+            return True
+        return False
 
     def message(self, text: str, role: str = 'muted') -> None:
         self.shell.stream.write(self.shell.command_style.paint(text, role) + '\n')
@@ -83,7 +87,7 @@ class LocalCommands:
         if shell.live_status is not None:
             answer = shell.live_status.command_snapshot()['final_answer'] or answer
         if not answer:
-            self.message('No successfully rendered Finalizer answer available yet.', 'warning')
+            self.message('No answer available to copy yet.', 'warning')
             return
 
         async def perform():
@@ -92,7 +96,7 @@ class LocalCommands:
             except Exception:  # noqa: BLE001 - Clipboard backend failures stay local to the command.
                 self.message('Clipboard unavailable or copy failed. Select the answer and use terminal Copy.', 'error')
             else:
-                self.message('Finalizer answer copied.', 'success')
+                self.message('Answer copied.', 'success')
 
         shell.start_local_task(perform())
 

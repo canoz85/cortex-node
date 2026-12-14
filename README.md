@@ -131,8 +131,9 @@ Interactive mode:
 
 On an interactive terminal, CortexNode uses its v2 `prompt_toolkit` shell:
 permanent events, compact OK/FAIL tool results, and final answers go to the host
-terminal's normal scrollback. A five-line multiline editor and live status row
-remain below the output. Mouse reporting and alternate-screen mode are disabled.
+terminal's normal scrollback. The editor grows from two to six content rows
+as you type or wrap lines, then scrolls internally. A live status row stays
+below the editor. Mouse reporting and alternate-screen mode are disabled.
 
 The terminal owns wheel scrolling, ordinary drag selection, Copy, scrollback
 retention, and navigation. In VS Code on Windows, drag normally and use Ctrl+C
@@ -145,7 +146,9 @@ host's normal scrollback shortcuts (for example, VS Code Shift-PageUp/PageDown).
 
 **Enter** inserts a newline. **F2** or **Alt-Enter** submits the whole prompt.
 You can prepare the next draft while a turn runs, but only one turn executes at
-a time. Output is queued and printed above the editor with prompt_toolkit's
+a time. Trying to submit while busy briefly shows a notice in the status row
+and keeps your draft editable. Submit again when ready. Output is queued and
+printed above the editor with prompt_toolkit's
 `run_in_terminal`, preserving the active draft and cursor. **Ctrl-Up/Ctrl-Down**
 recall in-memory prompt history; plain Up/Down move within the draft.
 **Ctrl-Q**, **Ctrl-D** on an empty editor, or submitting `exit`/`quit` exits;

@@ -36,6 +36,22 @@ class FailingQueryEmbeddings(FakeEmbeddings):
         raise RuntimeError("query embedding unavailable")
 
 
+def test_rag_search_identifies_knowledge_relative_sources_without_adding_tools(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.rag._OllamaEmbeddings", FakeEmbeddings)
+    folder = tmp_path / "guides"
+    folder.mkdir()
+    (folder / "intro.md").write_text("alpha beta", encoding="utf-8")
+    tools = get_rag_tools(WorkspaceRAG(tmp_path, embed_model="fake-model"))
+    assert {tool.name for tool in tools} == {"rag_search", "rag_refresh_index"}
+    result = parse_result(get_tool(tools, "rag_search").invoke({"query": "alpha"}))
+    item, = result["data"]["results"]
+    assert item["source"] == "guides/intro.md"
+    assert item["source_type"] == "knowledge"
+    assert item["read_tool"] == "read_knowledge_file"
+    assert item["content"] == "alpha beta"
+    assert item["chunk_index"] == 0 and item["score"] == 1.0
+
+
 def test_workspace_rag_caches_search_results_and_clears_cache_on_refresh(tmp_path, monkeypatch):
     knowledge_dir = tmp_path / "knowledge"
     knowledge_dir.mkdir()

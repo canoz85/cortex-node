@@ -167,7 +167,7 @@ def test_tool_execution_retains_only_one_result_line_without_arguments(capsys):
     output = capsys.readouterr().out
     assert "[brain]" not in output
     assert "Calling find_files" not in output
-    assert "[tool:find_files] [step2]" in output
+    assert "  find_files [step2]" in output
     assert "OK — Found workspace files" in output
     assert len(output.splitlines()) == 1
     assert "private-path" not in output and "hidden payload" not in output

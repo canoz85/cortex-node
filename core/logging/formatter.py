@@ -5,6 +5,7 @@ from __future__ import annotations
 from langchain_core.messages import BaseMessage
 
 from core.graph_messages import normalize_message_content
+from core.logging.console import paint, strip_ansi
 from core.protocol.models import ToolResult
 from core.tool_output import parse_tool_output
 
@@ -45,11 +46,8 @@ def format_accepted_plan(plan) -> str:
 
     lines: list[str] = []
     for index, step in enumerate(plan.steps, start=1):
-        if lines:
-            lines.append("")
-        lines.append(f"{index}. {step.title}")
-        if step.primary_tool:
-            lines.append(f"   tool: {step.primary_tool}")
+        tool = f"  ({step.primary_tool})" if step.primary_tool else ""
+        lines.append(f"  {index}. {step.title}{tool}")
     return "\n".join(lines)
 
 
@@ -85,6 +83,6 @@ def format_tool_result(tool_result: ToolResult | str | None) -> str:
     parsed = tool_result if isinstance(tool_result, ToolResult) else parse_tool_output(tool_result)
     if parsed is None:
         return "UNKNOWN — Result status unavailable."
-    status = "OK" if parsed.success else "FAIL"
-    message = _compact_tool_message(parsed.message)
+    status = paint("OK", "success") if parsed.success else paint("FAIL", "error")
+    message = _compact_tool_message(strip_ansi(parsed.message))
     return f"{status} — {message or ('Completed.' if parsed.success else 'Failed.')}"

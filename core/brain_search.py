@@ -8,6 +8,7 @@ SEARCH_ACTION = "brain_search_evidence"
 MAX_SEARCH_ROUNDS = 4
 MAX_QUERY_CHARS = 128
 MAX_SEARCH_MATCHES = 8
+DEFAULT_SEARCH_MATCHES = 3
 MAX_PREVIEW_CHARS = 160
 MAX_SEARCH_RESULT_CHARS = 8192
 
@@ -28,9 +29,11 @@ SEARCH_SCHEMA = {
                 "evidence_ref": {"type": "string"},
                 "path": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}},
                 "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY_CHARS},
-                "max_matches": {"type": "integer", "minimum": 1, "maximum": MAX_SEARCH_MATCHES},
+                "max_matches": {"type": "integer", "minimum": 1, "maximum": MAX_SEARCH_MATCHES,
+                                "default": DEFAULT_SEARCH_MATCHES,
+                                "description": f"Optional preview count. Defaults to {DEFAULT_SEARCH_MATCHES}."},
             },
-            "required": ["evidence_ref", "path", "query", "max_matches"],
+            "required": ["evidence_ref", "path", "query"],
         },
     },
 }
@@ -69,11 +72,15 @@ class EvidenceSearch:
         try:
             detail = self._search(arguments)
         except (ValueError, TypeError, KeyError, IndexError) as exc:
-            detail = self.inspection.address_error(exc, arguments)
-            if str(exc) in {"invalid_evidence_path", "non_searchable_evidence_value"}:
-                ref = arguments["evidence_ref"]
-                detail.update(message="Search requires a captured string; use a supplied canonical string path exactly.",
-                              valid_searchable_paths=self.inspection.searchable_paths(ref))
+            code = str(exc)
+            if code in {"invalid_evidence_path", "non_searchable_evidence_value"}:
+                message = ('Invalid path. For tool data, start with ["result", "data"] and select a string field.'
+                           if code == "invalid_evidence_path" else
+                           "This value is not text. Select a string field within the record.")
+                detail = {"ok": False, "error": code, "message": message,
+                          "valid_searchable_paths": self.inspection.searchable_paths(arguments["evidence_ref"])}
+            else:
+                detail = self.inspection.address_error(exc, arguments)
         size = len(json.dumps(detail, ensure_ascii=True))
         if self.characters + size > MAX_SEARCH_RESULT_CHARS:
             raise SearchLimit("evidence_search_output_budget")
@@ -81,19 +88,29 @@ class EvidenceSearch:
         return detail
 
     def _search(self, args):
-        if not isinstance(args, dict) or set(args) != {"evidence_ref", "path", "query", "max_matches"}:
-            raise ValueError("invalid_search_arguments")
-        ref, path, query, limit = (args[k] for k in ("evidence_ref", "path", "query", "max_matches"))
+        params = SEARCH_SCHEMA["function"]["parameters"]
+        if not isinstance(args, dict) or args.keys() - params["properties"].keys():
+            return {"ok": False, "error": "invalid_search_arguments",
+                    "message": "Supply only evidence_ref, path, query and optional max_matches."}
+        missing = [key for key in params["required"] if key not in args]
+        if missing:
+            return {"ok": False, "error": "invalid_search_arguments", "missing": missing,
+                    "message": "Supply missing arguments: " + ", ".join(missing)}
+        ref, path, query = args["evidence_ref"], args["path"], args["query"]
+        limit = args.get("max_matches", DEFAULT_SEARCH_MATCHES)
         _, value = self.inspection.resolve(ref, path)
         if not isinstance(value, str):
             raise ValueError("non_searchable_evidence_value")
         if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY_CHARS:
-            raise ValueError("invalid_search_query")
+            return {"ok": False, "error": "invalid_search_query",
+                    "message": f"Use nonblank text up to {MAX_QUERY_CHARS} characters."}
         if type(limit) is not int or not 1 <= limit <= MAX_SEARCH_MATCHES:
-            raise ValueError("invalid_search_max_matches")
+            return {"ok": False, "error": "invalid_search_max_matches",
+                    "message": f"Omit max_matches or use an integer from 1 to {MAX_SEARCH_MATCHES}."}
         key = (ref, tuple(path), query.casefold())
         if key in self._seen:
-            raise ValueError("repeated_evidence_search")
+            return {"ok": False, "error": "repeated_evidence_search",
+                    "message": "Use the previous matches or search a different term or string."}
         self._seen.add(key)
         count, matches = literal_matches(value, query, limit)
         return {"ok": True, "evidence_ref": ref, "path": path, "query": query,

@@ -1,23 +1,15 @@
 from __future__ import annotations
 
-from core.protocol.enums import BrainOutcome
+from core.protocol.enums import BrainOutcome, PlannerOutcome
 from core.logging.node_update import NodeUpdate
 
-from .console import (
-    ANSI_CYAN,
-    ANSI_GREEN,
-    ANSI_LIGHT_BLUE,
-    ANSI_RESET,
-)
-
+from .console import paint, strip_ansi
 from .formatter import (
     format_accepted_plan,
     format_ai_message,
-    format_planner_plan,
     format_tool_result,
 )
-from .live_status import current_live_status
-from .live_status import LiveStatus
+from .live_status import LiveStatus, current_live_status
 
 
 def render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> None:
@@ -37,12 +29,18 @@ def _render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> No
 
     if node_update.accepted_plan is not None:
         _render_controller_event(node_update, "Plan ready", verbose=verbose)
-        # _render_accepted_plan(node_update)
-    elif node_update.planner_result is not None:
-        if node_update.planner_failure_retryable:
-            pass
-        else:
-            _render_planner(node_update)
+        print("\n" + paint("\u2500\u2500 Plan", "heading"))
+        print(strip_ansi(format_accepted_plan(node_update.accepted_plan)))
+        print()
+    elif node_update.planner_result is not None and not node_update.planner_failure_retryable:
+        planner = node_update.planner_result
+        # Wait for acceptance before showing steps. Direct replies have their own answer event.
+        if planner.outcome == PlannerOutcome.CLARIFICATION_REQUIRED:
+            print("\n" + paint("Question", "heading"))
+            print(strip_ansi(planner.message))
+        elif planner.outcome == PlannerOutcome.FAILED:
+            print("\n" + paint("Planning failed", "error"))
+            print(strip_ansi(planner.message))
 
     if node_update.tool_result is not None:
         _render_tool_result(node_update)
@@ -98,11 +96,14 @@ def _update_live_status(node_update: NodeUpdate, *, verbose: bool) -> bool:
         status.update("planner", node_update.planner_retry_detail)
     elif node_update.finalization_result is not None:
         status.update("finalizer")
+    elif node_update.tool_result is not None and status.snapshot().active_tool:
+        status.update("controller")
     elif node_update.brain_result is not None:
         request = node_update.brain_result.tool_request
         if request is None:
             return False
-        status.update_tool(request.tool_name)
+        status.update_tool_request(request)
+        return True
     elif node_update.planner_result is not None:
         status.update("planner", "planning")
     else:
@@ -141,23 +142,27 @@ def _controller_status_detail(event: str) -> str | None:
     return None
 
 
+def render_startup(settings: dict) -> None:
+    print(f"{paint('CortexNode', 'heading')}  |  {settings['model']}")
+    print(f"Workspace  {settings['workspace']}")
+
+
 def render_system_message(message: str) -> None:
-    """Render user-visible application/session status consistently."""
     status = current_live_status()
     if status is not None:
         with status.permanent_output():
-            print("\n[system]")
             print(message)
     else:
-        print("\n[system]")
         print(message)
 
 
 def render_usage_summary(status: LiveStatus) -> None:
-    """Render a completed turn's provider usage when at least one call occurred."""
-    summary = status.format_usage_summary()
-    if summary:
-        print(f"\n[usage] {summary}")
+    """Print once, after the owner has stopped the turn clock."""
+    snapshot = status.snapshot()
+    outcome = snapshot.outcome or "Runtime ended"
+    tokens = f"{snapshot.total_tokens:,} tokens" if snapshot.total_tokens else "tokens unavailable"
+    role = "error" if "failed" in outcome or "unavailable" in outcome else "muted"
+    print(f"\n{paint(outcome, role)}  |  {snapshot.elapsed_seconds:.2f}s  |  {tokens}")
 
 
 def _render_controller_events(
@@ -182,70 +187,55 @@ def _print_controller_event(event: str) -> None:
     print(event)
 
 
-def _render_accepted_plan(node_update: NodeUpdate) -> None:
-    print(f"\n{ANSI_GREEN}[planner]{ANSI_RESET}")
-    print(format_accepted_plan(node_update.accepted_plan))
-    print()
-
-
-def _render_planner(node_update: NodeUpdate) -> None:
-
-    planner = node_update.planner_result
-
-    # # Successful plans are rendered once by the authoritative detailed Planner
-    # # debug logger. Keep console rendering here for non-plan outcomes only.
-    # if planner.proposed_plan is not None:
-    #     return
-
-    header = "[planner]"
-    if planner.outcome:
-        header = f"[planner:{planner.outcome.value}]"
-
-    print(f"\n{ANSI_GREEN}{header}{ANSI_RESET}")
-    print(
-        format_accepted_plan(planner.proposed_plan)
-        if planner.proposed_plan is not None
-        else format_planner_plan(planner)
-    )
-
-    print()
-
-
 def _render_tool_result(node_update: NodeUpdate) -> None:
-
-    label = f"tool:{node_update.tool_name}" if node_update.tool_name else "tool"
+    result = node_update.tool_result
+    name = node_update.tool_name or "Tool"
     context = f" [{node_update.active_step_id}]" if node_update.active_step_id else ""
-    print(f"{ANSI_CYAN}[{label}]{context}{ANSI_RESET} {format_tool_result(node_update.tool_result)}")
+    label = strip_ansi(f"{name}{context}")
+    print(f"  {label}  {format_tool_result(result)}")
+
+
+def _answer_text(markdown: str) -> str:
+    """Accent Markdown headings while keeping code fences and body text intact."""
+    lines = strip_ansi(markdown).split("\n")
+    fence = ""
+    for index, line in enumerate(lines):
+        content = line.lstrip(" ")
+        if len(line) - len(content) > 3:
+            continue
+        if fence:
+            if content.startswith(fence) and not content.rstrip().strip(fence[0]):
+                fence = ""
+        elif content.startswith(("~~~", "```")):
+            fence = content[:len(content) - len(content.lstrip(content[0]))]
+        else:
+            hashes, _, title = content.partition(" ")
+            if title and hashes in ("#", "##", "###", "####", "#####", "######"):
+                lines[index] = paint(title, "heading")
+    return "\n".join(lines)
 
 
 def _render_finalization(node_update: NodeUpdate) -> None:
     result = node_update.finalization_result
-    runtime_status = result.execution_summary.status.value
     status = current_live_status()
+    outcome = f"Runtime {result.execution_summary.status.value}"
+    if result.final_answer_error:
+        outcome += ", answer unavailable"
     if status is not None:
-        outcome = f"Runtime {runtime_status}"
-        if result.final_answer_error:
-            outcome += "; answer unavailable"
         status.set_outcome(outcome)
         if not result.final_answer_error:
             status.record_final_answer(result.final_answer)
-    print(f"\n[runtime:{runtime_status}] Runtime {runtime_status}.")
-    if result.final_answer_error:
-        print("Final answer unavailable: rendering failed.")
-    elif runtime_status == "completed":
-        # Completion is a runtime fact, not evidence that the user's goal was met.
-        print("Request outcome is described in the final answer.")
-    print(f"{ANSI_LIGHT_BLUE}[finalizer]{ANSI_RESET}")
-    print(f"{ANSI_LIGHT_BLUE}{result.final_answer}{ANSI_RESET}\n")
+
+    heading = (paint("Answer unavailable", "error") if result.final_answer_error
+               else paint("\u2500\u2500 Answer", "heading"))
+    print(f"\n{heading}")
+    print(_answer_text(result.final_answer))
+    if status is None:
+        print(f"\n{outcome}")
 
 
-def _render_ai_text(node_update: NodeUpdate, *, label: str = "brain") -> None:
-
+def _render_ai_text(node_update: NodeUpdate) -> None:
     text = format_ai_message(node_update.ai_message)
-
-    if not text:
-        return
-
-    print(f"\n{ANSI_LIGHT_BLUE}[{label}]{ANSI_RESET}")
-    print(f"{ANSI_LIGHT_BLUE}{text}{ANSI_RESET}")
-    print()
+    if text:
+        print("\n" + paint("Update", "heading"))
+        print(strip_ansi(text))
