@@ -31,7 +31,8 @@ from core.state import AgentState
 from tools.registry import ToolRegistry, build_tool_registry, default_enabled_tools
 
 
-ToolListFactory = Callable[[str, str, WorkspaceRAG, str], list[Any]]
+RAG_INIT_MODES = ("eager", "lazy", "disabled")
+ToolListFactory = Callable[[str, str, WorkspaceRAG | None, str], list[Any]]
 ChatModelFactory = Callable[[str, float], Any]
 RAGFactory = Callable[[Path, str, int], WorkspaceRAG]
 StateNodeCallable = Callable[[AgentState], Any]
@@ -45,18 +46,21 @@ _STATE_PROPAGATORS: tuple[StatePropagator, ...] = (
 )
 
 
-def _default_rag_factory(knowledge_root: Path, embedding_model: str, rag_top_k: int) -> WorkspaceRAG:
+def _default_rag_factory(
+    knowledge_root: Path, embedding_model: str, rag_top_k: int, *, lazy: bool = True,
+) -> WorkspaceRAG:
     return WorkspaceRAG(
         knowledge_root,
         embed_model=embedding_model,
         top_k=rag_top_k,
+        lazy=lazy,
     )
 
 
 def _default_tool_list_factory(
     workspace_root: str,
     knowledge_root: str,
-    rag_service: WorkspaceRAG,
+    rag_service: WorkspaceRAG | None,
     model: str,
     *,
     resource_coordinator: GpuResourceCoordinator | None = None,
@@ -74,7 +78,7 @@ def _build_tools(
     tool_list_factory: ToolListFactory,
     workspace_root: str,
     knowledge_root: str,
-    rag_service: WorkspaceRAG,
+    rag_service: WorkspaceRAG | None,
     model: str,
     *,
     resource_coordinator: GpuResourceCoordinator | None = None,
@@ -282,13 +286,22 @@ def build_app(
     gpu_resource_policy: GpuResourcePolicy | None = None,
     gpu_resource_coordinator: GpuResourceCoordinator | None = None,
     sql_datasource=None,
+    rag_init: str = "lazy",
 ) -> CheckpointedGraphApp:
     app_root = project_root or Path(__file__).resolve().parents[1]
     workspace_root = Path(workspace_dir).resolve()
     workspace_root_str = str(workspace_root)
     knowledge_root = Path(knowledge_dir).resolve()
 
-    rag_service = rag_factory(knowledge_root, embedding_model, rag_top_k)
+    if rag_init not in RAG_INIT_MODES:
+        raise ValueError(f"Invalid rag_init: {rag_init!r}. Expected one of {RAG_INIT_MODES}")
+    if rag_init == "disabled":
+        rag_service = None
+    elif rag_factory is _default_rag_factory:
+        rag_service = _default_rag_factory(knowledge_root, embedding_model, rag_top_k, lazy=rag_init == "lazy")
+    else:
+        # Injected services retain their existing three-argument factory contract.
+        rag_service = rag_factory(knowledge_root, embedding_model, rag_top_k)
     sap_system_prompt = _load_sap_system_prompt(app_root)
 
     resolved_gpu_policy = gpu_resource_policy or GpuResourcePolicy()
@@ -305,6 +318,8 @@ def build_app(
         resource_coordinator=resource_coordinator,
         sql_datasource=sql_datasource,
     )
+    if rag_init == "disabled":
+        tools = [tool for tool in tools if tool.name not in {"rag_search", "rag_refresh_index"}]
     # This registry contains the deployment's enabled selection, including any
     # injected factory filter. The full production inventory is not authority.
     tool_names = set(ToolRegistry.from_tools(tools).names)

@@ -1,8 +1,12 @@
+import sys
 from pathlib import Path
+
+import pytest
 
 from langchain_core.messages import AIMessage, HumanMessage
 
 import core.graph as graph_module
+import main as cli
 from core.graph import _build_tools, _load_sap_system_prompt, _tool_names, build_app
 from core.protocol.enums import ControllerDecisionType, ExecutionPhase, ExecutionStatus, WorkerRole
 from core.protocol.models import (
@@ -21,6 +25,46 @@ from core.protocol.models import (
 class DummyTool:
     def __init__(self, name: str):
         self.name = name
+
+
+def test_rag_init_settings_precedence(tmp_path, monkeypatch):
+    def settings(*args):
+        monkeypatch.setattr(sys, "argv", ["main.py", *args])
+        return cli._build_settings(cli.parse_args())["rag_init"]
+
+    monkeypatch.delenv("CORTEX_RAG_INIT", raising=False)
+    assert settings() == "lazy"
+    monkeypatch.setenv("CORTEX_RAG_INIT", "disabled")
+    assert settings() == "disabled"
+    config = tmp_path / "settings.json"
+    config.write_text('{"rag_init":"eager"}', encoding="utf-8")
+    assert settings("--config", str(config)) == "eager"
+    assert settings("--config", str(config), "--rag-init", "lazy") == "lazy"
+    with pytest.raises(ValueError, match="rag_init"):
+        build_app(rag_init="unknown")
+
+
+@pytest.mark.parametrize("options,expected_builds", [({}, 0), ({"rag_init": "eager"}, 1)])
+def test_rag_startup_policy_keeps_retrieval_available(tmp_path, monkeypatch, options, expected_builds):
+    builds = []
+
+    def build_chunks(service):
+        builds.append(service)
+        return []
+
+    monkeypatch.setattr(graph_module.WorkspaceRAG, "_build_chunks", build_chunks)
+
+    def capture(**kwargs):
+        assert {"rag_search", "rag_refresh_index"} <= kwargs["tools_set"]
+        assert len(builds) == expected_builds
+        service = kwargs["rag_service"]
+        assert service.search("missing") == []
+        assert service.search("missing") == []
+        assert builds == [service]
+        return graph_module.create_graph_nodes(**kwargs)
+
+    build_app(workspace_dir=str(tmp_path), knowledge_dir=str(tmp_path),
+              graph_nodes_factory=capture, chat_model_factory=FakeChatModel, **options)
 
 
 def test_tool_names_keeps_only_non_empty_string_names():

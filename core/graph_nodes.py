@@ -22,7 +22,7 @@ def create_graph_nodes(
     executable_tools,
     planner_llm: ChatOllama,
     verifier_llm: ChatOllama,
-    rag_service: WorkspaceRAG,
+    rag_service: WorkspaceRAG | None,
     rag_top_k: int,
     agent_system_prompt: str,
     sap_system_prompt: str | None,

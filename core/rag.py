@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Iterable
 
 from ollama import Client as OllamaClient
@@ -173,6 +174,7 @@ class WorkspaceRAG:
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
         top_k: int = DEFAULT_TOP_K,
+        lazy: bool = False,
     ) -> None:
         self.knowledge_dir = Path(knowledge_dir).resolve()
         self._embed_model = embed_model
@@ -183,8 +185,10 @@ class WorkspaceRAG:
         self._chunks: list[RagChunk] = []
         self._search_cache: dict[tuple[str, int], list[RagMatch]] = {}
         self._embedding_dimension: int | None = None
-        self._needs_refresh = False
-        self.refresh()
+        self._index_lock = Lock()
+        self._needs_refresh = True
+        if not lazy:
+            self.refresh()
 
     @property
     def embed_model(self) -> str:
@@ -245,6 +249,10 @@ class WorkspaceRAG:
         return chunks
 
     def refresh(self) -> int:
+        with self._index_lock:
+            return self._refresh()
+
+    def _refresh(self) -> int:
         self._chunks = self._build_chunks()
         self._search_cache.clear()
         self._embedding_dimension = None
@@ -295,15 +303,17 @@ class WorkspaceRAG:
         return overlap / math.sqrt(sum(value * value for value in query_counts.values()))
 
     def search(self, query: str, top_k: int | None = None) -> list[RagMatch]:
-        if self._needs_refresh:
-            self.refresh()
+        query_text = query.strip()
+        if not query_text:
+            return []
+        # Concurrent first searches must wait for the same complete index.
+        with self._index_lock:
+            if self._needs_refresh:
+                self._refresh()
         if not self._chunks:
             return []
 
         effective_top_k = max(1, top_k or self.top_k)
-        query_text = query.strip()
-        if not query_text:
-            return []
 
         cache_key = (query_text, effective_top_k)
         cached_matches = self._search_cache.get(cache_key)

@@ -90,20 +90,22 @@ def _response_value(response) -> tuple[dict, dict]:
     if get("invalid_tool_calls"):
         response_value["invalid_tool_calls"] = get("invalid_tool_calls")
 
-    # if metadata:
-    #     metadata_value = dict(metadata)
-
-    #     for key in ("model", "model_name", 
-    #                 "done_reason", "done",
-    #                 "prompt_eval_count", "eval_count"):
-    #         metadata_value.pop(key, None)
-
-    #     if metadata_value:
-    #         response_value["metadata"] = metadata_value
+    # Keep Ollama's native nanoseconds and token counts, including zero.
+    timing = {}
+    for key in (
+        "total_duration", "load_duration",
+        "prompt_eval_count", "prompt_eval_duration",
+        "eval_count", "eval_duration",
+    ):
+        value = metadata.get(key)
+        if type(value) is int and value >= 0:
+            timing[key] = value
+    if timing:
+        response_value["timing"] = timing
 
     usage_value = {
-        "input_tokens": usage.get("input_tokens", metadata.get("prompt_eval_count", 0)),
-        "output_tokens": usage.get("output_tokens", metadata.get("eval_count", 0)),
+        "input_tokens": usage.get("input_tokens", timing.get("prompt_eval_count", 0)),
+        "output_tokens": usage.get("output_tokens", timing.get("eval_count", 0)),
         "total_tokens": usage.get("total_tokens", 0),
     }
     if not usage_value["total_tokens"]:
