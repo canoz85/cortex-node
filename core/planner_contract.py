@@ -25,7 +25,7 @@ class ProposedStep(BaseModel):
         description="What this step must accomplish, including any already-known resolved context required by the worker. This becomes Controller-accepted active-step semantics, not tool arguments or a prompt.",
     )
 
-    primary_tool: str = Field(min_length=1)
+    primary_tool: str | None = Field(default=None, min_length=1)
     deliverable_kind: DeliverableKind = Field(
         description=(
             "Classify the intended step answer: semantic for a derived finding, explanation, "
@@ -86,7 +86,7 @@ def authorized_planner_schema(
     if names:
         step = create_model(
             "AuthorizedProposedStep", __base__=ProposedStep,
-            primary_tool=(Literal.__getitem__(names), Field(...)),
+            primary_tool=(Literal.__getitem__(names) | None, None),
         )
         steps_type = tuple[step, ...]
         steps_field = Field(default=(), max_length=max_steps)

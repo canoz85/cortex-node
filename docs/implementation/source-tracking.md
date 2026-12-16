@@ -1,18 +1,18 @@
 # Explicit single-page source baselines
 
-`source_snapshot(url)`, `source_diff(url)` and `source_status(url)` are ordinary
-enabled production tools. Snapshot and diff call `tools.web_ops.fetch_web()` directly, with its
+`source_snapshot(url)`, `source_diff(url)`, `source_status(url)` and `source_list()` are enabled
+production tools. Snapshot and diff call `tools.web_ops.fetch_web()` directly, with its
 unchanged maximum of 200,000 extracted characters. Neither invokes another
 registered tool. HTTP transport, SSRF/DNS/socket validation, redirects, HTML
 extraction, decoded-body limits and timeouts remain owned by `web_fetch`.
 `source_status` only reads the saved baseline; it never fetches or accesses the network.
 
 There is no new Controller lifecycle, graph node, Planner branch, Brain action,
-ExactCollection metadata, watcher or background work.
+watcher or background work.
 
 ## Schemas and capability selection
 
-All three executable schemas are strict `SourceUrlRequest` models:
+The three single-page schemas are strict `SourceUrlRequest` models:
 
 ```json
 {
@@ -34,7 +34,7 @@ Storage paths/IDs, text, hashes, transport settings, private-network flags and
 `max_chars` are not model inputs. The argument-correction path continues enforcing
 these strict executable schemas.
 
-The capability cards distinguish four purposes:
+The capability cards distinguish five purposes:
 
 | Tool | Effect | Use | Avoid |
 | --- | --- | --- | --- |
@@ -42,11 +42,13 @@ The capability cards distinguish four purposes:
 | `source_snapshot` | Mutating | Start tracking, save current state, establish/reset/replace a baseline | Only reading current content or comparing against a baseline |
 | `source_diff` | Read-only | Determine/explain text changes since a saved baseline | Missing baseline, current-content-only requests, replacing a baseline |
 | `source_status` | Read-only | Read the saved timestamp, hash, title, character count and URL metadata | Current content, baseline replacement, change comparison |
+| `source_list` | Read-only | Enumerate all saved source baselines | Inspecting one known URL or comparing changes |
 
 Cards include complete public HTTP/HTTPS HTML extraction requirements. Diff
 evidence may truncate, and comparison never advances the baseline. Existing info
 route filtering removes `source_snapshot`; action routes can select it. The tools
-remain singleton capabilities (`max_batch_calls=1`) and semantic evidence.
+remain singleton capabilities (`max_batch_calls=1`). Only `source_list` declares
+an exact collection.
 
 Offline scripted routing/planning tests exercise these intended distinctions:
 
@@ -58,6 +60,20 @@ Offline scripted routing/planning tests exercise these intended distinctions:
 
 These verify schema/card/authority plumbing with deterministic model exchanges;
 they do not claim to measure a live model's tool-selection accuracy.
+
+## Listing saved sources
+
+Run `source_list()` without arguments to enumerate local baselines. The tool
+checks each record against its filename, stored text integrity and web metadata.
+It returns only canonical URL, title, UTC retrieval timestamp and character
+count for each valid source. It neither fetches pages nor changes the store.
+
+The `sources` array is sorted by canonical URL and limited to the first 100 rows
+and 32 KiB of serialized array data. `total_sources` counts valid records.
+`returned_sources`, `limit_reached` and `invalid_records` describe any omissions.
+Skipped records or a limit mark the inventory as `truncated`, preventing exact
+collection binding. An empty or missing store returns a complete empty array.
+An inaccessible directory returns `SOURCE_LIST_FAILED`.
 
 ## Saved baseline metadata
 

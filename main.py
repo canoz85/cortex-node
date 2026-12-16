@@ -31,7 +31,7 @@ DEFAULT_SETTINGS = {
     "workspace": "workspace",
     "knowledge_dir": "knowledge",
     "model": "gemma4:26b", #qwen3.8:27b", #"gemma4:26b", #"qwen2.5-coder:14b", #devstral-small-2:24b
-    "model_planner": "qwen3.8:27b", # qwen2.5:7b
+    "model_planner": "gemma4:26b", #qwen3.8:27b", # qwen2.5:7b
     "model_verifier": "gemma4:26b", # qwen2.5:7b
     "embedding_model": "qwen3-embedding:4b", # "nomic-embed-text",
     "rag_top_k": 4,

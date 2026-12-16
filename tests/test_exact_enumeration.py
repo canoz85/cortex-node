@@ -117,6 +117,34 @@ def normalized_sql_record(context, *, rows, truncated):
     )
 
 
+@pytest.mark.parametrize("case", ["empty", "valid", "corrupt", "bounded"])
+def test_source_list_only_binds_complete_inventory(tmp_path, monkeypatch, case):
+    from core.source_snapshots import SourceSnapshotStore
+    from test_source_status import listing_tool, save_baseline
+
+    store = SourceSnapshotStore(tmp_path / "internal")
+    if case != "empty":
+        save_baseline(store)
+    if case == "bounded":
+        monkeypatch.setattr("tools.source_ops.MAX_LIST_BYTES", 10)
+    if case == "corrupt":
+        (store.root / "corrupt.json").write_bytes(b"invalid")
+    result = normalize_tool_output(
+        raw_content=listing_tool(store, tmp_path).invoke({}),
+        request=ToolRequest(request_id="inventory", tool_name="source_list", arguments={}),
+    )
+    context = brain_input(deliverable_kind="exact_enumeration")
+    evidence = record(context, "source_list").model_copy(update={"result": result})
+    decision = complete(context, [evidence])
+    if case in {"corrupt", "bounded"}:
+        assert result.integrity.is_truncated
+        assert decision.reason == "exact_collection_unresolved"
+    else:
+        collection = decision.completion_evidence.exact_collection
+        assert collection.data_path == ("sources",)
+        assert collection.items == tuple(result.data["sources"])
+
+
 def test_complete_normalized_sql_rows_bind_as_exact_collection():
     context = brain_input(deliverable_kind="exact_enumeration")
     rows = [{"name": "AHE", "account_count": 1}, {"name": "YKB", "account_count": 1}]

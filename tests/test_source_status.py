@@ -18,7 +18,7 @@ def no_network(monkeypatch):
     probes = []
     for owner, name in ((web, "fetch_web"), (web, "create_connection"),
                         (web.socket, "getaddrinfo"), (web.requests.Session, "send")):
-        probe = Mock(side_effect=AssertionError("source_status must not access the network"))
+        probe = Mock(side_effect=AssertionError("Metadata reads must not access the network"))
         monkeypatch.setattr(owner, name, probe)
         probes.append(probe)
     yield
@@ -39,6 +39,77 @@ def save_baseline(store, *, url=URL, text="Saved baseline text.", at=BEFORE):
     )
     store.save(baseline)
     return baseline
+
+
+def listing_tool(store, tmp_path):
+    return get_tool(source.get_source_tools(str(tmp_path / "workspace"), store=store), "source_list")
+
+
+def test_source_list_empty_store_is_read_only_and_takes_no_arguments(store, tmp_path):
+    tool = listing_tool(store, tmp_path)
+    result = parse_result(tool.invoke({}))
+    assert result["success"] and result["data"] == {
+        "sources": [], "total_sources": 0, "returned_sources": 0,
+        "invalid_records": 0, "limit_reached": False, "truncated": False,
+    }
+    with pytest.raises(ValidationError):
+        tool.invoke({"url": URL})
+    assert not store.root.exists()
+
+
+def test_source_list_exact_metadata_and_order(store, tmp_path, monkeypatch):
+    last = save_baseline(store, url="https://z.example/path", at=AFTER)
+    first = save_baseline(store, url="https://a.example/docs#heading")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in store.root.iterdir()}
+    monkeypatch.setattr(store, "save", lambda *_: pytest.fail("Unexpected write"))
+    tool = listing_tool(store, tmp_path)
+    raw = tool.invoke({})
+    assert raw == tool.invoke({})
+    assert str(store.root) not in raw and first.text not in raw
+    result = parse_result(raw)
+    assert result["success"] and not result["data"]["truncated"]
+    assert result["data"]["sources"] == [
+        {"canonical_url": item.source_id, "title": item.title,
+         "retrieved_at": item.retrieved_at, "total_chars": item.total_chars}
+        for item in (first, last)
+    ]
+    assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in store.root.iterdir()}
+
+
+def test_source_list_reports_invalid_records_without_leaking_details(store, tmp_path):
+    saved = save_baseline(store)
+    (store.root / "bad.json").write_text("not JSON")
+    (store.root / ("b" * 64 + ".json")).write_bytes(b"invalid json")
+    (store.root / ("a" * 64 + ".json")).write_bytes(store._path(saved.source_id).read_bytes())
+    for field, value in (("content_type", "text/plain"), ("truncated", True), ("text", "modified")):
+        item = save_baseline(store, url=f"https://example.com/{field}")
+        path = store._path(item.source_id)
+        path.write_text(json.dumps({**json.loads(path.read_bytes()), field: value}))
+    raw = listing_tool(store, tmp_path).invoke({})
+    result = parse_result(raw)
+    assert result["success"] and result["data"]["invalid_records"] == 6
+    assert result["data"]["truncated"] and not result["data"]["limit_reached"]
+    assert [r["canonical_url"] for r in result["data"]["sources"]] == [saved.source_id]
+    assert "bad.json" not in raw and "modified" not in raw and str(tmp_path) not in raw
+
+
+@pytest.mark.parametrize("bound,value,count", [("MAX_LIST_SOURCES", 1, 1), ("MAX_LIST_BYTES", 10, 0)])
+def test_source_list_reports_bounds(store, tmp_path, monkeypatch, bound, value, count):
+    monkeypatch.setattr(source, bound, value)
+    save_baseline(store, url="https://z.example/")
+    first = save_baseline(store, url="https://a.example/")
+    result = parse_result(listing_tool(store, tmp_path).invoke({}))
+    assert result["data"]["limit_reached"] and result["data"]["truncated"]
+    assert result["data"]["total_sources"] == 2 and result["data"]["returned_sources"] == count
+    assert [r["canonical_url"] for r in result["data"]["sources"]] == [first.source_id][:count]
+
+
+def test_source_list_storage_error_is_not_empty(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "iter_snapshots", Mock(side_effect=PermissionError("private path")))
+    raw = listing_tool(store, tmp_path).invoke({})
+    result = parse_result(raw)
+    assert not result["success"] and result["error_code"] == codes.SOURCE_LIST_FAILED
+    assert "private path" not in raw
 
 
 def status_tool(store, tmp_path):

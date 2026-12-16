@@ -160,8 +160,14 @@ def validate_execution_plan(
     for step in steps:
         if not step.title.strip() or not step.description.strip():
             raise PlanValidationError("proposed step titles and descriptions must be non-empty")
+        if step.status != StepStatus.PENDING or step.attempt != 0:
+            raise PlanValidationError("planner_authored_lifecycle_state")
         tool = step.primary_tool
-        if not tool or not tool.strip():
+        if tool is None:
+            if not ceiling:
+                raise PlanValidationError("No executable steps are allowed without authorized tools")
+            continue
+        if not tool.strip():
             raise PlanValidationError("primary_tool cannot be empty")
         if tool in unavailable:
             raise PlanValidationError(f"primary_tool '{tool}' is unavailable")
@@ -169,8 +175,6 @@ def validate_execution_plan(
             raise PlanValidationError(f"primary_tool '{tool}' is unknown")
         if tool not in ceiling:
             raise PlanValidationError(f"primary_tool '{tool}' is outside plan capability ceiling")
-        if step.status != StepStatus.PENDING or step.attempt != 0:
-            raise PlanValidationError("planner_authored_lifecycle_state")
     if first_ready_step(plan, completed_steps=completed) is None:
         raise PlanValidationError("plan_has_no_ready_unfinished_step")
     return plan

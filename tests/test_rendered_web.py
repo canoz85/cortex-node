@@ -127,7 +127,7 @@ def test_registry_batch_and_integrity(tmp_path):
     assert "rendered_web_fetch" in registry.names
     assert ("rendered_web_fetch" in {tool.name for tool in default_enabled_tools(registry)}) == definition.enabled_by_default
     card, = planning_capability_projection(("rendered_web_fetch",))
-    assert "pagination" not in card and "JavaScript" in card["use_when"]
+    assert "pagination" not in card and "JavaScript" in card["purpose"]
     calls = [("rendered_web_fetch", {"url": f"https://example.com/{i}"}) for i in range(3)]
     validate_tool_batch(calls[:2], {"rendered_web_fetch"})
     with pytest.raises(ValueError, match="invalid_batch_size"):

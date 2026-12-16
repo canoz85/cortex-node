@@ -171,3 +171,13 @@ def test_only_structurally_carried_completed_evidence_crosses_revision_boundary(
     assert tuple(r.result.request_id for r in eligible_records(IDENTITY, revised, records)) == (
         "done-evidence", "new-evidence",
     )
+
+
+def test_omitting_hint_alone_cannot_turn_a_retry_into_a_revision():
+    unchanged = FAILED.model_copy(update={"primary_tool": None, "status": StepStatus.PENDING, "attempt": 0})
+    with pytest.raises(RevisionRejection, match="ineffective_revision"):
+        reconcile_revision(request(), BASE, proposal(unchanged))
+    revised = replacement().model_copy(update={"primary_tool": None})
+    assert reconcile_revision(request(), BASE, proposal(revised)).steps == (DONE, revised)
+    with pytest.raises(RevisionRejection, match="completed_step_changed"):
+        reconcile_revision(request(), BASE, proposal(DONE.model_copy(update={"primary_tool": None}), revised))

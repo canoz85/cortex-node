@@ -177,59 +177,14 @@ def test_capability_projection_is_sorted_authorized_and_has_one_prompt_source():
     assert summaries == json.loads(json.dumps(planning_capability_projection(("read_file", "find_files", "read_file"))))
 
 
-@pytest.mark.parametrize("guidance", [
-    {},
-    {"use_when": "Inspect a known resource."},
-    {"avoid_when": "Resource discovery is needed."},
-    {"use_when": "Inspect a known resource.", "avoid_when": "Resource discovery is needed."},
-])
-def test_selection_guidance_fields_are_independently_optional(monkeypatch, guidance):
-    import tools.registry as registry
-
-    metadata = CapabilitySemantics("Inspect a resource", (), ("resource status",))
-    assert metadata.use_when is None and metadata.avoid_when is None
-    monkeypatch.setattr(registry, "TOOL_DEFINITIONS", (*TOOL_DEFINITIONS,
-        ToolDefinition("custom", "general", planning=replace(metadata, **guidance))))
-
-    card, = planning_capability_projection(("custom",))
-    assert card == {
-        "name": "custom", "purpose": "Inspect a resource", "outputs": ("resource status",),
-        "mutating": False, **guidance,
-    }
-
-
-def test_selection_guidance_is_limited_to_requested_overlapping_capabilities():
-    guided_names = {
-        "apply_patch",
-        "web_fetch", "source_snapshot", "source_diff", "source_status",
-        "list_files", "find_files", "search_text", "read_file",
-        "git_status", "git_changed_files", "git_diff", "git_log", "git_show",
-        "rag_search", "read_knowledge_file", "rag_refresh_index",
-        "run_comfy_workflow", "get_comfy_history", "download_comfy_output_image", "describe_image",
-    }
-    cards = {card["name"]: card for card in planning_capability_projection(
-        definition.name for definition in TOOL_DEFINITIONS)}
-    assert {name for name, card in cards.items() if "use_when" in card or "avoid_when" in card} == guided_names
-    for name in guided_names:
-        assert cards[name]["use_when"] and cards[name]["avoid_when"]
-
-
-def test_planner_renders_selection_guidance_once_in_compact_capability_cards():
-    provider = FakeProvider(valid_proposal())
-    result = PlannerService(provider=provider).run(
-        planner_input())
-    assert result.outcome == PlannerOutcome.EXECUTION_PLAN
-    messages, = provider.messages
-    encoded = messages[0].content.split("AVAILABLE CAPABILITIES FOR THIS REQUEST (CLOSED SET):\n", 1)[1].splitlines()[0]
-    cards = json.loads(encoded)
-    assert encoded == json.dumps(cards, ensure_ascii=False, separators=(",", ":"))
-    read = next(card for card in cards if card["name"] == "read_file")
-    assert read["use_when"] == "Read a known workspace text file, continuing partial reads when needed."
-    assert read["avoid_when"] == "The path still needs discovery or the target is not a text file."
-    for field in ("use_when", "avoid_when"):
-        assert sum(message.content.count(read[field]) for message in messages) == 1
-    unguided = next(card for card in cards if card["name"] == "agent_info")
-    assert "use_when" not in unguided and "avoid_when" not in unguided
+def test_planner_projects_feasibility_without_brain_selection_guidance():
+    cards = planning_capability_projection(d.name for d in TOOL_DEFINITIONS)
+    for card in cards:
+        facts = get_tool_definition(card["name"]).planning
+        assert not {"use_when", "avoid_when"} & card.keys()
+        assert card["purpose"] == facts.purpose
+        assert card.get("limits", ()) == facts.limits
+        assert card.get("pagination", False) == bool(facts.pagination)
 
 
 def test_selection_guidance_does_not_change_semantics_schemas_or_authorization(monkeypatch):
@@ -250,15 +205,13 @@ def test_selection_guidance_does_not_change_semantics_schemas_or_authorization(m
     ))
 
     changed_cards = planning_capability_projection(("find_files", "read_file", "write_file"))
-    for baseline_card, changed_card in zip(baseline_cards, changed_cards, strict=True):
-        assert {key: value for key, value in changed_card.items() if key not in {"use_when", "avoid_when"}} == {
-            key: value for key, value in baseline_card.items() if key not in {"use_when", "avoid_when"}}
+    assert changed_cards == baseline_cards
     assert get_tool_argument_schema("read_file") is schema
     assert schema.model_json_schema() == baseline_schema
     assert service.run(request) == baseline
     assert baseline.outcome == PlannerOutcome.EXECUTION_PLAN
     assert baseline.proposed_plan.available_tools == ("find_files", "read_file")
-    assert "Choose download_comfy_output_image instead." in provider.messages[-1][0].content
+    assert "Choose download_comfy_output_image instead." not in provider.messages[-1][0].content
     assert request.capabilities.available_tools == ("read_file", "find_files", "write_file")
 
     provider.content = valid_proposal()
@@ -373,7 +326,7 @@ def test_nonempty_history_clarification_and_suggestions_are_preserved():
 
 
 def test_runtime_semantics_do_not_promise_exclusive_tools_or_complete_evidence():
-    assert "capability hint, never an exclusive restriction" in PLANNER_SYSTEM_PROMPT
+    assert "Omit primary_tool unless" in PLANNER_SYSTEM_PROMPT
     assert "bounded prior tool evidence" in PLANNER_SYSTEM_PROMPT
     assert "prior accepted semantic results are not\n  automatically projected" in PLANNER_SYSTEM_PROMPT
     assert "Dependencies express prerequisites" in PLANNER_SYSTEM_PROMPT

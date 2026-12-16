@@ -20,10 +20,19 @@ restriction filters both the prompt and the accepted plan and rules out a direct
 answer. Clarification can resolve ambiguous intent. A revision cannot expand
 the accepted plan's tool set.
 
-Prefer one semantic step when finding evidence and interpreting it serve one
-outcome. Brain can use other authorized tools alongside the primary hint and
-request replanning when observations change the strategy. Controller still owns
-plan acceptance, tool dispatch and retries.
+Planner resolves supplied values, inferable relationships, constraints and missing
+information before assessing feasibility. It carries the resolved inputs and
+completion conditions into the responsible step. A single outcome generally
+needs one step, even when it requires several observations or calculations.
+Ask only for essential input that inference and authorized discovery cannot resolve.
+A missing authorized execution method is a feasibility failure.
+
+Planner sees registry purposes, inputs, outputs, limits, effects, pagination and
+async behavior. Brain retains selection guidance and executable argument schemas.
+The optional `primary_tool` hint must be authorized when supplied. Omitting it
+leaves the same nonempty, route-filtered tool ceiling. Brain selects tools and
+proposes completion or replanning from evidence. Controller owns dispatch, retries
+and acceptance. Changing only a hint cannot justify a revision.
 
 Capability cards describe what a tool may establish; they do not observe current
 repository, file, Git or other runtime state. A question about the declared

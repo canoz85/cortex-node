@@ -34,7 +34,7 @@ def test_registry_rejects_duplicates_mismatches_and_unknown_names():
 
 def test_production_tools_all_registered_and_enabled_explicitly(tmp_path):
     registry = build_tool_registry(str(tmp_path), str(tmp_path), SimpleNamespace(), "test")
-    assert len(registry.names) == len(TOOL_DEFINITIONS) == 35
+    assert len(registry.names) == len(TOOL_DEFINITIONS) == 38
     assert registry.names == {entry.name for entry in TOOL_DEFINITIONS}
     assert {tool.name for tool in default_enabled_tools(registry)} == {
         entry.name for entry in TOOL_DEFINITIONS if entry.enabled_by_default
@@ -79,11 +79,12 @@ def test_graph_validates_controller_names_and_preserves_authorized_projection(mo
     monkeypatch.setattr(module, "create_planner_node", lambda **kwargs: None)
     monkeypatch.setattr(module, "create_brain_node", lambda **kwargs: None)
     monkeypatch.setattr(module, "create_capture_tool_output_node", lambda: None)
-    arguments = dict(brain_llm=None, executable_tools=[SimpleNamespace(name="read_file"), SimpleNamespace(name="find_files")],
-                     planner_llm=None, rag_service=None, rag_top_k=4, agent_system_prompt="test",
-                     sap_system_prompt=None, tools_set={"read_file"}, show_raw_llm=False)
+    tools = [SimpleNamespace(name=name) for name in ("read_file", "find_files", "source_list")]
+    arguments = dict(brain_llm=None, executable_tools=tools,
+                     planner_llm=None, verifier_llm=None, rag_service=None, rag_top_k=4, agent_system_prompt="test",
+                     sap_system_prompt=None, tools_set={"read_file", "source_list"}, show_raw_llm=False)
     module.create_graph_nodes(**arguments)
-    assert captured["planning_capabilities"].available_tools == ("read_file",)
+    assert captured["planning_capabilities"].available_tools == ("read_file", "source_list")
     with pytest.raises(ValueError, match="Unregistered"):
         module.create_graph_nodes(**{**arguments, "tools_set": {"missing"}})
 

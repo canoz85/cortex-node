@@ -33,7 +33,8 @@ returns extracted text with retrieval and truncation metadata. See the
 `source_snapshot(url)` explicitly saves or replaces a complete public-page text
 baseline. `source_diff(url)` compares current text with that baseline without
 updating it. `source_status(url)` reads saved baseline metadata from persistent
-storage without network access or baseline changes. See [source tracking](docs/implementation/source-tracking.md) for
+storage without network access or baseline changes. `source_list()` lists saved
+baselines in canonical URL order without fetching pages. See [source tracking](docs/implementation/source-tracking.md) for
 storage, comparison limits, and a manual smoke sequence.
 
 ### Planner / Controller / Brain split
