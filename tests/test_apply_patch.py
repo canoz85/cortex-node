@@ -242,7 +242,7 @@ def test_registry_metadata_schema_and_batch_policy(tmp_path):
     assert schema["properties"]["old_text"]["minLength"] == 1
     card, = planning_capability_projection({"apply_patch"})
     assert card["mutating"] and card["name"] == "apply_patch"
-    assert card["purpose"] and card["use_when"] and card["avoid_when"]
+    assert card["purpose"] and "never creates files" in " ".join(card["limits"])
     with pytest.raises(ValueError, match="tool_not_batch_eligible"):
         batch_call_limit("apply_patch")
     with pytest.raises(ValueError, match="tool_not_batch_eligible"):

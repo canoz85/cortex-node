@@ -145,6 +145,12 @@ class RenderedWebFetchRequest(WebFetchRequest):
     """Independent rendered observation; retains strict public URL input shape."""
 
 
+class SourceListRequest(BaseModel):
+    """List saved baselines in the runtime-owned store."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
 class SourceUrlRequest(BaseModel):
     """Known-source identity only; storage and transport remain runtime-owned."""
 

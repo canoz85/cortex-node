@@ -1,10 +1,12 @@
 """Dedicated complete-text source baselines; no conversation or workspace state."""
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Literal
 
@@ -74,7 +76,32 @@ class SourceSnapshotStore:
         return path
 
     def load(self, source_id: str) -> SourceSnapshot | None:
-        path = self._path(source_id)
+        return self._read(self._path(source_id), source_id)
+
+    def iter_snapshots(self) -> Iterator[SourceSnapshot | None]:
+        """Stream one validated record or invalid marker per JSON entry."""
+        if self.root.resolve() != self.root:
+            raise OSError("Source store directory was retargeted.")
+        try:
+            entries = os.scandir(self.root)
+        except FileNotFoundError:
+            return
+        with entries:
+            for entry in entries:
+                if not entry.name.endswith(".json"):
+                    continue
+                path = Path(entry.path)
+                try:
+                    if (not re.fullmatch(r"[0-9a-f]{64}", path.stem)
+                            or not entry.is_file(follow_symlinks=False)
+                            or path.is_symlink() or getattr(path, "is_junction", lambda: False)()):
+                        yield None
+                        continue
+                    yield self._read(path)
+                except (SnapshotCorrupt, SnapshotIncomplete, OSError):
+                    yield None
+
+    def _read(self, path: Path, source_id: str | None = None) -> SourceSnapshot | None:
         try:
             with path.open("rb") as stream:
                 payload = stream.read(MAX_SNAPSHOT_BYTES + 1)
@@ -96,7 +123,9 @@ class SourceSnapshotStore:
             if data.get("truncated") is not False:
                 raise SnapshotCorrupt("Snapshot completeness marker is missing.")
             snapshot = SourceSnapshot.model_validate(data)
-            if snapshot.source_id != source_id:
+            if source_id is not None and snapshot.source_id != source_id:
+                raise SnapshotCorrupt("Snapshot belongs to another source.")
+            if source_id is None and path.name != self._path(snapshot.source_id).name:
                 raise SnapshotCorrupt("Snapshot belongs to another source.")
             return snapshot
         except SnapshotIncomplete:

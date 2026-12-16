@@ -139,7 +139,7 @@ def test_accepted_step_semantics_reach_brain_with_scripted_provider():
     assert brain_input.context.planner_memory_context is None
     assert brain_input.active_plan.steps[0] == brain_input.active_step
     assert finalizer.requests == []
-    assert "Any value required for execution must appear in the responsible step semantics" in PLANNER_SYSTEM_PROMPT
+    assert "execution-critical values, inferred mappings" in PLANNER_SYSTEM_PROMPT
 
 
 def test_direct_result_is_not_a_tool_or_step_authority():

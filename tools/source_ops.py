@@ -1,16 +1,18 @@
 """Explicit baseline writes, comparisons and saved metadata reads."""
 
 import difflib
+import heapq
+import json
 from pathlib import Path
 
-from langchain_core.tools import tool
+from langchain_core.tools import StructuredTool, tool
 
 from core.error_codes import (
     SOURCE_BASELINE_NOT_FOUND, SOURCE_DIFF_FAILED, SOURCE_DIFF_INCOMPLETE,
     SOURCE_SNAPSHOT_CORRUPT, SOURCE_SNAPSHOT_FAILED, SOURCE_SNAPSHOT_INCOMPLETE,
-    SOURCE_STATUS_FAILED,
+    SOURCE_LIST_FAILED, SOURCE_STATUS_FAILED,
 )
-from core.models import MAX_WEB_FETCH_CHARS, SourceUrlRequest, ToolOutputEnvelope
+from core.models import MAX_WEB_FETCH_CHARS, SourceListRequest, SourceUrlRequest, ToolOutputEnvelope
 from core.source_snapshots import (
     SnapshotCorrupt, SnapshotIncomplete, SourceSnapshot, SourceSnapshotStore, content_hash,
 )
@@ -19,6 +21,15 @@ from tools import web_ops
 
 MAX_DIFF_CHARS = 8000
 MAX_DIFF_LINES = 200
+MAX_LIST_SOURCES = 100
+MAX_LIST_BYTES = 32 * 1024
+
+
+class _SourceListTool(StructuredTool):
+    def _to_args_and_kwargs(self, tool_input, tool_call_id):
+        # LangChain otherwise discards all supplied fields for a zero-field schema.
+        SourceListRequest.model_validate(tool_input)
+        return (), {}
 
 
 class _FetchFailed(ValueError):
@@ -183,6 +194,54 @@ def status_source(url: str, store: SourceSnapshotStore) -> ToolOutputEnvelope:
         return _failure(url, SOURCE_STATUS_FAILED, "Saved baseline metadata unavailable: invalid URL or unavailable storage.")
 
 
+def list_sources(store: SourceSnapshotStore) -> ToolOutputEnvelope:
+    """List only public metadata, keeping a bounded prefix in canonical URL order."""
+    total = invalid = 0
+
+    def metadata():
+        nonlocal total, invalid
+        for snapshot in store.iter_snapshots():
+            if snapshot is None:
+                invalid += 1
+                continue
+            try:
+                _validate_web_snapshot(snapshot)
+            except ValueError:
+                invalid += 1
+                continue
+            total += 1
+            yield {
+                "canonical_url": snapshot.source_id, "title": snapshot.title,
+                "retrieved_at": snapshot.retrieved_at, "total_chars": snapshot.total_chars,
+            }
+
+    try:
+        candidates = heapq.nsmallest(MAX_LIST_SOURCES, metadata(), key=lambda row: row["canonical_url"])
+    except OSError:
+        message = "Saved source inventory unavailable: unable to read baseline storage."
+        return ToolOutputEnvelope(success=False, message=message, display=message, error_code=SOURCE_LIST_FAILED)
+
+    sources = []
+    size = 2  # JSON array brackets.
+    for row in candidates:
+        size += len(json.dumps(row, ensure_ascii=True)) + (2 if sources else 0)
+        if size > MAX_LIST_BYTES:
+            break
+        sources.append(row)
+    limited = len(sources) < total
+    message = f"Returned {len(sources)} of {total} valid saved source baselines."
+    if limited:
+        message += " Result limit reached."
+    if invalid:
+        message += f" Skipped {invalid} invalid or unreadable records."
+    return ToolOutputEnvelope(success=True, message=message, display=message, data={
+        "sources": sources, "total_sources": total, "returned_sources": len(sources),
+        "invalid_records": invalid, "limit_reached": limited,
+        # Incomplete inventories cannot support an exact enumeration.
+        "truncated": limited or invalid > 0,
+    })
+
+
 def get_source_tools(workspace_dir: str, knowledge_dir: str | None = None, *, store: SourceSnapshotStore | None = None):
     snapshot_store = store if store is not None else SourceSnapshotStore()
     for directory in (workspace_dir, knowledge_dir):
@@ -211,4 +270,9 @@ def get_source_tools(workspace_dir: str, knowledge_dir: str | None = None, *, st
         """
         return status_source(url, snapshot_store).to_tool_output()
 
-    return [source_snapshot, source_diff, source_status]
+    def source_list() -> str:
+        """List tracked websites with saved baselines. No arguments, network requests or changes."""
+        return list_sources(snapshot_store).to_tool_output()
+
+    listing = _SourceListTool.from_function(source_list, args_schema=SourceListRequest)
+    return [source_snapshot, source_diff, source_status, listing]

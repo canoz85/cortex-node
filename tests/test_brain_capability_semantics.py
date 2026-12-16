@@ -59,7 +59,8 @@ def test_native_descriptions_share_planner_semantics_and_preserve_executable_sch
     for card in cards:
         description = descriptions[card["name"]]
         assert description.startswith(card["purpose"])
-        for text in (*card["outputs"], *card["limits"], card.get("use_when"), card.get("avoid_when")):
+        semantics = registry.get_tool_definition(card["name"]).planning
+        for text in (*card["outputs"], *card["limits"], semantics.use_when, semantics.avoid_when):
             if text:
                 assert text in description
     assert "no live SAP connection" in descriptions["query_abap_table"]

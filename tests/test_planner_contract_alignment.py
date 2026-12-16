@@ -43,15 +43,15 @@ def ollama_provider(*replies):
     return LangChainPlannerProvider(planner_llm=model), requests
 
 
-def test_prompt_exposes_shared_limit_and_repeated_tool_semantics_without_retry_feedback():
+def test_prompt_exposes_shared_limit_and_optional_hint_without_retry_feedback():
     provider = FakeProvider(proposal())
     planner = PlannerService(provider=provider)
     result = planner.run(planner_input(planner_route="info"))
     assert result.outcome == PlannerOutcome.EXECUTION_PLAN
     messages = provider.messages[0]
     assert MAX_PROPOSED_STEPS == 4
-    assert f"A plan may contain at most {MAX_PROPOSED_STEPS} steps." in messages[0].content
-    assert "One logical step may invoke its primary tool repeatedly" in messages[0].content
+    assert f"maximum {MAX_PROPOSED_STEPS} steps" in messages[0].content
+    assert "Omit primary_tool" in messages[0].content
     assert all(PLANNING_FEEDBACK_HEADER not in message.content for message in messages)
     assert "write_file" not in messages[0].available_tools
 
@@ -76,11 +76,28 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
             provider.generate(messages)
     assert len(requests) == 1
     schema = requests[0]["format"]
-    assert schema["$defs"]["AuthorizedProposedStep"]["properties"]["primary_tool"]["enum"] == [
-        "list_files", "read_file",
+    step = schema["$defs"]["AuthorizedProposedStep"]
+    assert "primary_tool" not in step["required"]
+    assert step["properties"]["primary_tool"]["anyOf"] == [
+        {"type": "string", "enum": ["list_files", "read_file"]}, {"type": "null"},
     ]
     assert schema["properties"]["steps"]["maxItems"] == MAX_PROPOSED_STEPS
     assert schema["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("omit", [False, True])
+def test_provider_accepts_null_or_omitted_hint_and_preserves_exact_scope(omit):
+    payload = proposal(tool=None)
+    step = payload["steps"][0]
+    step.update(title="List files", description="List all root files", deliverable_kind="exact_enumeration")
+    if omit:
+        del step["primary_tool"]
+    provider, _ = ollama_provider(payload)
+    result = PlannerService(provider=provider).run(planner_input(planner_route="info"))
+    accepted = result.proposed_plan
+    assert accepted.steps[0].primary_tool is None
+    assert accepted.steps[0].deliverable_kind == "exact_enumeration"
+    assert "list_files" in accepted.available_tools and "write_file" not in accepted.available_tools
 
 
 def test_no_authorized_tools_allows_direct_response_but_no_executable_steps():

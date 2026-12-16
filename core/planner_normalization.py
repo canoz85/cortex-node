@@ -69,7 +69,7 @@ def normalize_planner_proposal(
                 step_id=step.step_id.strip(),
                 title=step.title.strip(),
                 description=step.description.strip(),
-                primary_tool=step.primary_tool.strip(),
+                primary_tool=step.primary_tool.strip() if step.primary_tool is not None else None,
                 deliverable_kind=step.deliverable_kind,
                 status=StepStatus.PENDING,
                 attempt=0,

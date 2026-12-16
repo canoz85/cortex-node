@@ -64,7 +64,7 @@ def test_system_policy_exposes_only_semantic_proposal_outcomes():
     assert "bound schema" in prompt
     assert "message contains the direct answer" in prompt
     assert "message contains the concrete question" in prompt
-    assert "Provider/invalid-output failures are handled externally" in prompt
+    assert "A missing execution method is not missing user input" in prompt
     assert "For the three non-plan outcomes, steps must be empty" in prompt
 
 
@@ -72,23 +72,22 @@ def test_system_prompt_prefers_one_semantic_outcome_with_adaptive_evidence():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
     assert "Default to one semantic step" in prompt
     assert "Combine evidence acquisition and interpretation for the same outcome" in prompt
-    assert "alternative authorized tools" in prompt
+    assert "Brain chooses tools" in prompt
     assert "Brain can request replanning" in prompt
 
 
 def test_system_prompt_bounds_step_contracts_without_mandatory_labels():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
     assert "one independently completable outcome" in prompt
-    assert "When materially useful" in prompt
+    assert "supplied inputs and constraints before judging feasibility" in prompt
     assert "necessary evidence, a recognizable completion condition, and important scope boundaries" in prompt
-    assert "Prefer concise prose; do not mechanically add" in prompt
-    assert "without inventing findings or requirements beyond the request" in prompt
+    assert "inferred mappings" in prompt
 
 
 def test_system_prompt_separates_decisions_without_forcing_extra_steps():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
     assert "Split only for distinct outcomes or necessary dependencies" in prompt
-    assert "Leave speculative follow-up work unplanned" in prompt
+    assert "Omit primary_tool" in prompt
 
 
 @pytest.mark.parametrize("payload", [
@@ -102,13 +101,13 @@ def test_invalid_proposal_variant_shapes_are_rejected(payload):
         PlannerProposal.model_validate(payload)
 
 
-@pytest.mark.parametrize("tool", [None, ""])
-def test_executable_step_requires_a_primary_tool(tool):
+@pytest.mark.parametrize("tool", ["", 42])
+def test_executable_step_rejects_invalid_hints(tool):
     with pytest.raises(ValueError):
         ProposedStep(step_id="s", title="Read", description="Read the file", deliverable_kind="semantic", primary_tool=tool)
 
 
-def test_executable_step_rejects_missing_tool_and_extra_arguments():
+def test_executable_step_rejects_missing_deliverable_and_extra_arguments():
     payload = {"step_id": "s", "title": "Read", "description": "Read the file"}
     with pytest.raises(ValueError):
         ProposedStep.model_validate(payload)

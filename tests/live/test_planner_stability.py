@@ -24,7 +24,7 @@ from core.protocol.controller import CortexController, apply_controller_decision
 from core.protocol.enums import ControllerDecisionType, PlannerOutcome, PlanningFailureCategory
 from core.protocol.models import PlanningCapabilities
 from main import _build_settings, parse_args
-from tools.registry import ToolRegistry
+from tools.registry import TOOL_DEFINITIONS, ToolRegistry
 
 
 def assert_live_provider(service):
@@ -32,6 +32,38 @@ def assert_live_provider(service):
     assert type(service) is PlannerService, "Live harness requires production PlannerService"
     assert type(service.provider) is LangChainPlannerProvider, "Fake Planner provider"
     assert type(service.provider.planner_llm) is ChatOllama, "Live harness requires configured production ChatOllama"
+
+
+@pytest.mark.skipif(os.getenv("CORTEX_LIVE_PLANNER") != "1", reason="Requires the local Planner model")
+def test_md5_resolves_identifier_without_requesting_it_again(tmp_path, monkeypatch):
+    """Default capabilities have no read-only digest computation."""
+    monkeypatch.setattr(sys, "argv", ["main.py"])
+    settings = _build_settings(parse_args())
+    log = tmp_path / "md5.jsonl"
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(log))
+    capabilities = PlanningCapabilities(available_tools=tuple(
+        d.name for d in TOOL_DEFINITIONS if d.enabled_by_default
+    ))
+    controller = CortexController(MAX_REASONING_STEPS, planning_capabilities=capabilities)
+    prompt = (
+        "uid: 0123456789ABCD calculate with this algo: "
+        "unsigned char buf[8]={1,csn[6],csn[3],csn[2],csn[1],csn[4],csn[0],csn[5]}; "
+        "md5_hash(buf, 8, digest);"
+    )
+    request = controller.decide(build_controller_input({
+        "execution_state": controller.start_execution("md5-regression"),
+        "messages": [HumanMessage(content=prompt)],
+    })).planning_request
+    service = PlannerService(provider=LangChainPlannerProvider(
+        planner_llm=_default_chat_model_factory(settings["model_planner"], 0),
+    ))
+    result = service.run(request)
+    assert result.failure_category == PlanningFailureCategory.UNPLANNABLE, result
+    assert result.planner_route == "info"
+    exchange, = _read_exchanges(log, 0, request.identity.execution_id)
+    proposal = json.loads(exchange["response"]["content"])
+    resolved = (proposal["objective"] + " " + proposal["message"]).lower()
+    assert "csn" in resolved and "0123456789abcd" in resolved.replace(" ", "")
 
 
 def _outcome_name(result):

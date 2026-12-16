@@ -79,6 +79,26 @@ def test_initial_acceptance_uses_dependency_readiness_without_reordering(restore
     assert ctrl._find_next_executable_step(plan) == first_ready_step(plan) == steps[1]
 
 
+def test_hintless_plan_preserves_controller_checks_after_restore():
+    ctrl, request, context = authorize()
+    plan = candidate(request, (step(tool=None),))
+    restored = ExecutionPlan.model_validate_json(plan.model_dump_json())
+    assert accept(ctrl, context, restored).decision_type == Decision.DISPATCH_BRAIN
+    for invalid in (
+        restored.model_copy(update={"available_tools": ()}),
+        restored.model_copy(update={"available_tools": ("write_file",)}),
+        restored.model_copy(update={"steps": (step(tool=None).model_copy(update={"attempt": 1}),)}),
+    ):
+        assert accept(ctrl, context, invalid).accepted_plan is None
+
+
+def test_hintless_plan_cannot_bypass_read_only_filter():
+    _, request, _ = authorize(PlanningCapabilities(available_tools=("write_file",)))
+    result = normalize_planner_proposal(proposal((step(tool=None),)), request, route="info")
+    assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+    assert "without authorized tools" in result.message
+
+
 def test_multiple_ready_steps_preserve_stored_order():
     ctrl, request, context = authorize()
     plan = candidate(request, (step("second"), step("first")))

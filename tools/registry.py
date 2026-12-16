@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Iterable, Literal
 
-from core.models import ApplyPatchRequest, CurrentTimeRequest, NexFolioMEventsRequest, ReadFileRequest, SourceUrlRequest, WebFetchRequest, RenderedWebFetchRequest
+from core.models import ApplyPatchRequest, CurrentTimeRequest, NexFolioMEventsRequest, ReadFileRequest, SourceListRequest, SourceUrlRequest, WebFetchRequest, RenderedWebFetchRequest
 from tools.sql_ops import SqlQueryRequest
 
 
@@ -51,7 +51,7 @@ class CapabilitySemantics:
     Inputs describe essential needs; executable schemas still validate arguments.
     Outputs describe evidence on success, never a guarantee that a call succeeds.
     Collection shape belongs in outputs; exact coverage remains Controller policy.
-    Selection guidance helps Planner choose tools; it does not grant or restrict authority.
+    Brain uses selection guidance when choosing tools. It grants no authority.
     """
 
     purpose: str
@@ -209,6 +209,16 @@ TOOL_DEFINITIONS = (
              "Diff evidence may be truncated; never advances the baseline", "Compares extracted text, not raw HTML or rendered JavaScript",),
             use_when="The user asks whether a tracked source changed or what changed since the saved baseline.",
             avoid_when="No baseline has been established, the user wants only current content, the user explicitly wants to replace the baseline, or only saved baseline metadata is needed (source_status).")),
+    ToolDefinition("source_list", "general", enabled_by_default=True, args_schema=SourceListRequest,
+        exact_collection_outputs=(ExactCollectionOutput(("sources",)),),
+        planning=CapabilitySemantics(
+            "List websites tracked for changes by enumerating saved source baselines",
+            (), ("sources: canonical URL, page title, UTC retrieval time and character count per saved page",
+                 "valid and returned counts, invalid records and truncation flag"),
+            ("No arguments or known URL needed; reads local metadata without fetching or changing pages",
+             "Saved baselines do not imply automatic monitoring; incomplete inventories are flagged"),
+            use_when="Which websites am I monitoring for changes? List tracked URLs, saved sources or baselines.",
+            avoid_when="For one known URL use source_status for metadata, source_diff for changes or source_snapshot to save.")),
     ToolDefinition("source_status", "general", enabled_by_default=True, args_schema=SourceUrlRequest,
         planning=CapabilitySemantics(
             "Read saved baseline metadata for a tracked public web source",
@@ -326,7 +336,7 @@ def get_tool_definition(name: str) -> ToolDefinition | None:
 
 
 def planning_capability_projection(names: Iterable[str]) -> tuple[dict, ...]:
-    """Project explicit definition facts for an already-authorized selection only."""
+    """Expose feasibility facts for authorized tools. Brain retains selection guidance."""
     summaries = []
     for name in sorted(set(names)):
         definition = get_tool_definition(name)
@@ -343,10 +353,6 @@ def planning_capability_projection(names: Iterable[str]) -> tuple[dict, ...]:
             card["pagination"] = True
         if semantics.async_kind:
             card["async_kind"] = semantics.async_kind
-        if semantics.use_when is not None:
-            card["use_when"] = semantics.use_when
-        if semantics.avoid_when is not None:
-            card["avoid_when"] = semantics.avoid_when
         summaries.append(card)
     return tuple(summaries)
 

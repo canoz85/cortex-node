@@ -23,7 +23,6 @@ def _definition(step: ExecutionStep) -> tuple:
         step.step_id,
         step.title,
         step.description,
-        step.primary_tool,
         step.deliverable_kind,
         step.completion_requirement,
         step.depends_on_step_ids,
@@ -66,7 +65,8 @@ def reconcile_revision(
     if len(proposed_by_id) != len(proposal.steps):
         raise RevisionRejection("duplicate_revised_step_id")
     for step_id in completed_ids & proposed_by_id.keys():
-        if _definition(proposed_by_id[step_id]) != _definition(base_by_id[step_id]):
+        proposed, original = proposed_by_id[step_id], base_by_id[step_id]
+        if _definition(proposed) != _definition(original) or proposed.primary_tool != original.primary_tool:
             raise RevisionRejection("completed_step_changed")
 
     remaining = tuple(step for step in proposal.steps if step.step_id not in completed_ids)

@@ -37,7 +37,7 @@ from tools.registry import (
 )
 
 
-SOURCE_NAMES = ("web_fetch", "source_snapshot", "source_diff", "source_status")
+SOURCE_NAMES = ("web_fetch", "source_snapshot", "source_diff", "source_status", "source_list")
 
 
 @pytest.fixture
@@ -63,14 +63,19 @@ def case(tmp_path, monkeypatch):
                            context=context, state=state, controller=controller, runtime=runtime, driver=driver)
 
 
-def test_production_registry_exposes_exactly_three_minimal_source_tools(tmp_path, monkeypatch):
+def test_production_registry_exposes_source_tools(tmp_path, monkeypatch):
     monkeypatch.setattr("core.source_snapshots.default_source_store_root", lambda: tmp_path / "internal")
     registry = build_tool_registry(str(tmp_path / "workspace"), str(tmp_path / "knowledge"), SimpleNamespace(), "test")
-    assert {name for name in registry.names if name.startswith("source_")} == {"source_snapshot", "source_diff", "source_status"}
-    assert {"source_snapshot", "source_diff", "source_status"} <= {tool.name for tool in default_enabled_tools(registry)}
+    assert {name for name in registry.names if name.startswith("source_")} == {"source_snapshot", "source_diff", "source_status", "source_list"}
+    assert {"source_snapshot", "source_diff", "source_status", "source_list"} <= {tool.name for tool in default_enabled_tools(registry)}
     assert get_tool_definition("source_snapshot").mutating is True and "source_snapshot" in MUTATING_TOOLS
     assert get_tool_definition("source_diff").mutating is False and "source_diff" not in MUTATING_TOOLS
     assert get_tool_definition("source_status").mutating is False and "source_status" not in MUTATING_TOOLS
+    listing = get_tool_definition("source_list")
+    assert not listing.mutating and "source_list" not in MUTATING_TOOLS
+    assert listing.exact_collection_outputs[0].data_path == ("sources",)
+    assert listing.args_schema.model_json_schema()["additionalProperties"] is False
+    assert not convert_to_openai_tool(registry.by_name["source_list"])["function"]["parameters"]["properties"]
     for name in ("source_snapshot", "source_diff", "source_status"):
         definition = get_tool_definition(name)
         assert definition.args_schema is get_tool_argument_schema(name, registry=registry) is SourceUrlRequest
@@ -85,14 +90,12 @@ def test_production_registry_exposes_exactly_three_minimal_source_tools(tmp_path
 def test_cards_distinguish_reading_saving_and_comparing_without_pagination_or_exact_collection():
     cards = {card["name"]: card for card in planning_capability_projection(SOURCE_NAMES)}
     assert cards["source_snapshot"]["mutating"] and not cards["source_diff"]["mutating"]
-    assert "start tracking" in cards["source_snapshot"]["use_when"]
-    assert "read/summarize" in cards["source_snapshot"]["avoid_when"]
-    assert "saved baseline" in cards["source_diff"]["use_when"]
-    assert "replace the baseline" in cards["source_diff"]["avoid_when"]
-    assert "only needs its current content" in cards["web_fetch"]["use_when"]
-    assert "source baseline" in cards["web_fetch"]["avoid_when"]
+    assert "as a baseline" in cards["source_snapshot"]["purpose"]
+    assert "replaces an existing baseline" in " ".join(cards["source_snapshot"]["limits"])
+    assert "with its saved baseline" in cards["source_diff"]["purpose"]
+    assert "Read text content" in cards["web_fetch"]["purpose"]
     status = cards["source_status"]
-    assert status["mutating"] is False and "saved baseline itself" in status["use_when"]
+    assert status["mutating"] is False and "saved baseline metadata" in status["purpose"]
     assert "authoritative over conversation history or Planner memory" in " ".join(status["limits"])
     assert "Does not fetch current web content" in " ".join(status["limits"])
     assert all("pagination" not in card and "exact_collection" not in card and "async_kind" not in card
@@ -100,6 +103,7 @@ def test_cards_distinguish_reading_saving_and_comparing_without_pagination_or_ex
 
 
 @pytest.mark.parametrize("user_text,route,name", [
+    ("Which websites am I currently monitoring for changes?", "info", "source_list"),
     (f"Track {URL} from now on.", "action", "source_snapshot"),
     (f"Save the current version of {URL} as my baseline.", "action", "source_snapshot"),
     (f"Has {URL} changed since I last saved it?", "info", "source_diff"),
@@ -110,9 +114,10 @@ def test_cards_distinguish_reading_saving_and_comparing_without_pagination_or_ex
     (f"How many characters are in the saved baseline for {URL}?", "info", "source_status"),
 ])
 def test_scripted_route_and_capability_selection_preserve_source_distinctions(user_text, route, name):
+    kind = "exact_enumeration" if name == "source_list" else "semantic"
     provider = FakeProvider({"route": route, "result": "PLAN_PROPOSED", "objective": user_text, "steps": [{
         "step_id": "source", "title": user_text, "description": user_text, "primary_tool": name,
-        "deliverable_kind": "semantic", "dependencies": [],
+        "deliverable_kind": kind, "dependencies": [],
     }], "message": ""})
     value = planner_input()
     value = value.model_copy(update={
@@ -122,9 +127,9 @@ def test_scripted_route_and_capability_selection_preserve_source_distinctions(us
     outcome = PlannerService(provider=provider).run(value)
     assert outcome.outcome == PlannerOutcome.EXECUTION_PLAN and outcome.planner_route == route
     assert outcome.proposed_plan.steps[0].primary_tool == name
-    assert outcome.proposed_plan.steps[0].deliverable_kind == "semantic"
+    assert outcome.proposed_plan.steps[0].deliverable_kind == kind
     prompt = provider.messages[0][0].content
-    expected = SOURCE_NAMES if route == "action" else ("web_fetch", "source_diff", "source_status")
+    expected = SOURCE_NAMES if route == "action" else ("web_fetch", "source_diff", "source_status", "source_list")
     assert set(outcome.proposed_plan.available_tools) == set(expected)
     for tool_name in expected:
         assert f'"name":"{tool_name}"' in prompt
