@@ -117,17 +117,22 @@ def _build_step_progress_messages(
         if evidence is not None:
             details[evidence_key] = evidence
 
+        # Rejected inputs can be token-dense even when the entire attempt fits
+        # the serialized character budget. Keep the failure and its constraints.
         if budget is None:
-            return item
-
-        item["args"] = compact_value(record.arguments, budget)
+            if result.success or len(json.dumps(record.arguments, separators=(",", ":"))) <= MAX_VALUE_CHARS:
+                return item
+            argument_budget = MAX_VALUE_CHARS
+        else:
+            argument_budget = budget if result.success else min(budget, MAX_VALUE_CHARS)
+            if "artifacts" in item:
+                item["artifacts"] = compact_value(item["artifacts"], budget)
+            for key in ("message", evidence_key):
+                if key in details:
+                    details[key] = compact_value(details[key], budget)
+        item["args"] = compact_value(record.arguments, argument_budget)
         if item["args"] != record.arguments:
             item["arguments_sha256"] = fingerprint(record.arguments)
-        if "artifacts" in item:
-            item["artifacts"] = compact_value(item["artifacts"], budget)
-        for key in ("message", evidence_key):
-            if key in details:
-                details[key] = compact_value(details[key], budget)
         inspectable = inspectable_values(item["args"], record.arguments, ["arguments"])
         if "artifacts" in item:
             inspectable.extend(inspectable_values(item["artifacts"],
@@ -171,7 +176,7 @@ def _build_step_progress_messages(
 
     payload["omitted_record_count"] = len(candidates)
     active = [entry for entry in candidates if entry[0] == "current_attempts"]
-    # Test the entire active set first: no field-level limits apply if it fits.
+    # Keep active evidence in full when it fits, except oversized failed arguments.
     full_active = [project(record, ref, index) for _, record, ref, index in active]
     payload["current_attempts"] = full_active
     payload["omitted_record_count"] -= len(active)

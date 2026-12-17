@@ -19,7 +19,8 @@ def compact_value(value, budget):
         if _size(value) <= budget:
             return value
         preview = value[:192]
-        marker = {"display_compacted": True, "type": "string", "captured_chars": len(value)}
+        marker = {"display_compacted": True, "type": "string", "captured_chars": len(value),
+                  "captured_bytes": len(value.encode("utf-8", errors="surrogatepass"))}
         while _size({**marker, "preview": preview}) > budget and preview:
             preview = preview[:len(preview) // 2]
         return {**marker, "preview": preview}
