@@ -1,8 +1,9 @@
 import pytest
 from langchain_core.messages import AIMessage
 
+from core.logging.live_status import LiveStatus
 from core.logging.node_update import extract_node_update
-from core.logging.renderer import render_node_update
+from core.logging.renderer import render_node_update, render_plan_before_brain
 from core.protocol.enums import (
     BrainOutcomeKind,
     ControllerDecisionType,
@@ -20,6 +21,7 @@ from core.protocol.models import (
     ExecutionStep,
     ExecutionSummary,
     FinalizationResult,
+    PlannerResult,
     ProtocolVisibleState,
     StepCompletionEvidence,
     ToolExecutionRecord,
@@ -91,6 +93,45 @@ def render(value):
         value=value,
     )
     render_node_update(update)
+
+
+def test_only_accepted_revisions_render_once_across_dispatch_and_stream(capsys):
+    initial = plan()
+    revised = initial.model_copy(update={"revision": 2, "steps": (
+        ExecutionStep(step_id="inspect", title="Inspect one file"),
+    )})
+    decision = ControllerDecision(
+        decision_type=ControllerDecisionType.DISPATCH_BRAIN,
+        next_worker=WorkerRole.BRAIN,
+        reason="Plan accepted.",
+        accepted_plan=initial,
+    )
+    status = LiveStatus(enabled=False)
+    status.start()
+    try:
+        render({"planner_result": PlannerResult(outcome="execution_plan",
+            request_id="proposal", proposed_plan=initial)})
+        render({"controller_decision": ControllerDecision(
+            decision_type=ControllerDecisionType.PAUSE, reason="revision_rejected:unchanged",
+        )})
+        assert capsys.readouterr().out == ""
+
+        render_plan_before_brain(decision)
+        render({"controller_decision": decision})
+        retry = decision.model_copy(update={"reason": "retry_step", "accepted_plan": revised})
+        render_plan_before_brain(retry)
+        render({"controller_decision": retry})
+        assert capsys.readouterr().out.count("Plan") == 1
+
+        revision = decision.model_copy(update={"accepted_plan": revised})
+        render_plan_before_brain(revision)
+        render({"controller_decision": revision})
+        render({"controller_decision": decision})
+        output = capsys.readouterr().out
+        assert output.count("Inspect one file") == 1
+        assert "Retrieve file list" not in output
+    finally:
+        status.stop()
 
 
 def test_default_does_not_retain_redundant_plan_and_tool_request_blocks(capsys):

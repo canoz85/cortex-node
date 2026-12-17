@@ -14,8 +14,10 @@ def create_planner_node(
     rag_top_k: int,
     show_raw_llm: bool = False,
     planner_service: PlannerService | None = None,
+    planner_catalog_format: str = "v0",
 ):
     service = planner_service or PlannerService(
+        catalog_format=planner_catalog_format,
         provider=LangChainPlannerProvider(
             planner_llm=planner_llm,
             show_raw_llm=show_raw_llm,

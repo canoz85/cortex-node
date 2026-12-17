@@ -65,13 +65,14 @@ def _default_tool_list_factory(
     *,
     resource_coordinator: GpuResourceCoordinator | None = None,
     sql_datasource=None,
+    enable_compute_python: bool = False,
 ) -> list[Any]:
     registry = build_tool_registry(
         workspace_root, knowledge_root, rag_service, model,
         resource_coordinator=resource_coordinator,
         sql_datasource=sql_datasource,
     )
-    return default_enabled_tools(registry)
+    return default_enabled_tools(registry, enable_compute_python=enable_compute_python)
 
 
 def _build_tools(
@@ -83,15 +84,21 @@ def _build_tools(
     *,
     resource_coordinator: GpuResourceCoordinator | None = None,
     sql_datasource=None,
+    enable_compute_python: bool = False,
 ) -> list[Any]:
     if tool_list_factory is _default_tool_list_factory:
+        options = {}
+        if sql_datasource is not None:
+            options["sql_datasource"] = sql_datasource
+        if enable_compute_python is True:
+            options["enable_compute_python"] = True
         return _default_tool_list_factory(
             workspace_root,
             knowledge_root,
             rag_service,
             model,
             resource_coordinator=resource_coordinator,
-            sql_datasource=sql_datasource,
+            **options,
         )
 
     return tool_list_factory(workspace_root, knowledge_root, rag_service, model)
@@ -287,6 +294,8 @@ def build_app(
     gpu_resource_coordinator: GpuResourceCoordinator | None = None,
     sql_datasource=None,
     rag_init: str = "lazy",
+    enable_compute_python: bool = False,
+    planner_catalog_format: str = "v0",
 ) -> CheckpointedGraphApp:
     app_root = project_root or Path(__file__).resolve().parents[1]
     workspace_root = Path(workspace_dir).resolve()
@@ -317,6 +326,7 @@ def build_app(
         model,
         resource_coordinator=resource_coordinator,
         sql_datasource=sql_datasource,
+        enable_compute_python=enable_compute_python,
     )
     if rag_init == "disabled":
         tools = [tool for tool in tools if tool.name not in {"rag_search", "rag_refresh_index"}]
@@ -351,6 +361,7 @@ def build_app(
         tools_set=tool_names,
         show_raw_llm=show_raw_llm,
         worker_ports=worker_ports,
+        **({"planner_catalog_format": planner_catalog_format} if planner_catalog_format != "v0" else {}),
     )
 
     resource_observer = (

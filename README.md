@@ -25,6 +25,10 @@ injected test/integration compatibility path; it is not production topology.
 
 ## What the current code does
 
+For calculations on supplied data, [compute_python](docs/implementation/compute-python.md)
+runs CPython in Wasmtime. It is disabled by default and requires a separate runtime
+installation. The workspace script tool `run_python` remains mutating.
+
 Known public HTML pages can be read with the read-only `web_fetch(url, max_chars=50000)`
 tool. It validates public destinations and redirects, bounds response size, and
 returns extracted text with retrieval and truncation metadata. See the
@@ -136,6 +140,12 @@ refreshing the index. Use `--rag-init eager` to build it at startup, or
 Direct reads via `read_knowledge_file` remain available in all modes.
 The same setting is available via `CORTEX_RAG_INIT` or the JSON config key
 `rag_init` (CLI overrides config, which overrides the environment).
+
+Planner uses the JSON capability catalog (`v0`) by default. To group the same
+authorized capabilities into compact read-only and mutating sections, use
+`--planner-catalog-format v1`, set `"planner_catalog_format": "v1"` in the
+JSON config, or set `CORTEX_PLANNER_CATALOG_FORMAT=v1`. The same precedence
+applies. Use `v0` to switch back. This setting affects only Planner's input.
 
 Interactive mode:
 
