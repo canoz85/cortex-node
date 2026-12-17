@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from core.protocol.enums import BrainOutcome, PlannerOutcome
-from core.logging.node_update import NodeUpdate
+from core.logging.node_update import NodeUpdate, accepted_plan_for_display
+from core.protocol.models import ControllerDecision, ExecutionPlan
 
 from .console import paint, strip_ansi
 from .formatter import (
@@ -10,6 +11,27 @@ from .formatter import (
     format_tool_result,
 )
 from .live_status import LiveStatus, current_live_status
+
+
+def render_plan_before_brain(decision: ControllerDecision) -> None:
+    """Inline workers finish before the graph can stream the Controller update."""
+    status = current_live_status()
+    plan = accepted_plan_for_display(decision)
+    if status is None or plan is None or not status.claim_plan_display(plan):
+        return
+    with status.permanent_output():
+        _render_plan(plan, verbose=status.verbose)
+    # The UI reads status during redraw, so never wait under its lock.
+    if status.wait_for_output is not None:
+        status.wait_for_output()
+
+
+def _render_plan(plan: ExecutionPlan, *, verbose: bool) -> None:
+    if verbose:
+        _print_controller_event("Plan ready")
+    print("\n" + paint("\u2500\u2500 Plan", "heading"))
+    print(strip_ansi(format_accepted_plan(plan)))
+    print(flush=True)
 
 
 def render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> None:
@@ -28,10 +50,12 @@ def render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> Non
 def _render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> None:
 
     if node_update.accepted_plan is not None:
-        _render_controller_event(node_update, "Plan ready", verbose=verbose)
-        print("\n" + paint("\u2500\u2500 Plan", "heading"))
-        print(strip_ansi(format_accepted_plan(node_update.accepted_plan)))
-        print()
+        status = current_live_status()
+        if status is None or status.claim_plan_display(node_update.accepted_plan):
+            _render_plan(
+                node_update.accepted_plan,
+                verbose=verbose and "Plan ready" in node_update.controller_events,
+            )
     elif node_update.planner_result is not None and not node_update.planner_failure_retryable:
         planner = node_update.planner_result
         # Wait for acceptance before showing steps. Direct replies have their own answer event.
@@ -173,13 +197,6 @@ def _render_controller_events(
     for event in node_update.controller_events:
         if event.startswith(prefix):
             _print_controller_event(event)
-
-
-def _render_controller_event(
-    node_update: NodeUpdate, event: str, *, verbose: bool
-) -> None:
-    if verbose and event in node_update.controller_events:
-        _print_controller_event(event)
 
 
 def _print_controller_event(event: str) -> None:

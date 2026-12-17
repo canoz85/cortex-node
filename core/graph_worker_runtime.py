@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from core.logging.renderer import render_plan_before_brain
 from core.protocol.models import BrainResult, PlannerResult, PlanningRequest, ToolResult
 from core.runtime.execution_driver import WorkerDispatchError
 from core.runtime.tool_result_integration import integrate_tool_result
@@ -51,8 +52,11 @@ class GraphWorkerRuntimePorts:
         raise WorkerDispatchError("Planner requires driver authorization")
 
     def run_authorized(self, value, execution_state, decision):
+        state = self._authorized_state(execution_state, decision)
         node = self._planner if isinstance(value, PlanningRequest) else self._brain
-        update = _invoke(node, self._authorized_state(execution_state, decision))
+        if node is self._brain:
+            render_plan_before_brain(decision)
+        update = _invoke(node, state)
         self._update = dict(update)
         result = update.get("planner_result") if node is self._planner else update.get("brain_result")
         if not isinstance(result, (PlannerResult, BrainResult)):

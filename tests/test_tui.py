@@ -379,6 +379,87 @@ def test_resize_drag_defers_paint_until_dimensions_settle(monkeypatch):
         asyncio.run(scenario(pipe, CortexTUI(lambda *args: None, input=pipe, output=output)))
 
 
+@pytest.mark.parametrize("verbose", [False, True])
+def test_accepted_plan_is_visible_before_slow_brain_and_first_tool(verbose):
+    from langgraph.graph import END, StateGraph
+
+    from core.graph_controller import create_controller_node
+    from core.graph_runner import run_prompt
+    from core.graph_worker_runtime import GraphWorkerRuntimePorts
+    from core.protocol.models import BrainResult, PlannerResult, PlanningCapabilities, ToolRequest
+    from core.state import AgentState
+
+    output = RecordingOutput()
+    started, release = threading.Event(), threading.Event()
+    seen = []
+    plan = ExecutionPlan(plan_id="clock", available_tools=("current_time",), steps=(
+        ExecutionStep(step_id="s1", title="Check the clock", description="Report current time",
+                      primary_tool="current_time"),
+    ))
+
+    def planner(state):
+        request = state["controller_decision"].planning_request
+        return {"planner_result": PlannerResult(outcome="execution_plan",
+            request_id=request.request_id, proposed_plan=plan)}
+
+    def brain(state):
+        seen.append(("brain", output.text))
+        started.set()
+        assert release.wait(6)
+        return {"brain_result": BrainResult(outcome="tool_request", step_id="s1",
+            tool_request=ToolRequest(request_id="clock-1", tool_name="current_time", arguments={}))}
+
+    def execute(request):
+        seen.append(("tool", output.text))
+        return ToolResult(request_id=request.request_id, success=True, message="Clock read")
+
+    ports = GraphWorkerRuntimePorts(tool_runtime=SimpleNamespace(execute=execute))
+    ports.bind_nodes(planner=planner, brain=brain)
+    controller = create_controller_node(worker_ports=ports,
+        planning_capabilities=PlanningCapabilities(available_tools=plan.available_tools))
+    graph = StateGraph(AgentState)
+    graph.add_node("controller", controller)
+    graph.set_entry_point("controller")
+    graph.add_conditional_edges("controller", lambda state:
+        END if state["execution_state"].working.tool_execution_history else "controller")
+    app = graph.compile()
+
+    def complete(prompt, status):
+        try:
+            run_prompt(app, prompt, live_status=status, verbose=verbose)
+        finally:
+            status.stop()
+
+    async def scenario(pipe, shell):
+        task = asyncio.create_task(shell.run_async())
+        try:
+            await until(lambda: shell.app.is_running)
+            shell.editor.text = "What time is it?"
+            assert shell.submit()
+            await until(started.is_set)
+            assert "1. Check the clock" in seen[0][1]
+            assert status_text(shell).startswith("Brain")
+            pipe.send_text("next draft")
+            await until(lambda: shell.editor.text == "next draft")
+            assert len(seen) == 1
+            release.set()
+            await until(lambda: not shell.running)
+            await shell.flush_output()
+            assert [name for name, _ in seen] == ["brain", "tool"], output.text
+            assert "1. Check the clock" in seen[1][1]
+            assert output.text.count("Check the clock") == 1
+            assert output.text.count("Plan ready") == int(verbose)
+            assert ("Tool requested: current_time" in output.text) == verbose
+            assert "Clock read" in output.text
+            assert shell.editor.text == "next draft"
+        finally:
+            release.set()
+            await stop(shell, task)
+
+    with create_pipe_input() as pipe:
+        asyncio.run(scenario(pipe, CortexTUI(complete, input=pipe, output=output)))
+
+
 @pytest.mark.parametrize('vim_mode', [False, True])
 def test_multiline_submit_and_background_output_preserve_active_draft(vim_mode):
     started, release = threading.Event(), threading.Event()

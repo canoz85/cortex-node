@@ -8,7 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Callable, TextIO
 from urllib.parse import urlsplit
 
 from .console import strip_ansi
@@ -76,7 +76,7 @@ class LiveStatus:
 
     def __init__(
         self, *, stream: TextIO | None = None, refresh_interval: float = 0.1,
-        enabled: bool | None = None,
+        enabled: bool | None = None, wait_for_output: Callable[[], None] | None = None,
     ):
         self.stream = stream or sys.stdout
         self.enabled = (
@@ -84,6 +84,9 @@ class LiveStatus:
             if enabled is None else enabled
         )
         self.refresh_interval = refresh_interval
+        self.wait_for_output = wait_for_output
+        self.verbose = False
+        self._rendered_plans: set[tuple[str, int]] = set()
         self.stage = ""
         self.detail = ""
         self.total_tokens = 0
@@ -114,6 +117,7 @@ class LiveStatus:
                 self.update(stage, detail)
                 return
             self.stage, self.detail = stage, detail
+            self._rendered_plans.clear()
             self._started_at = time.perf_counter()
             self._stopped_at = 0.0
             self._active_tool = self._tool_target = ""
@@ -127,6 +131,15 @@ class LiveStatus:
                     target=self._refresh, name="cortex-live-status", daemon=True
                 )
                 self._thread.start()
+
+    def claim_plan_display(self, plan: ExecutionPlan) -> bool:
+        """Share one display per revision across inline dispatch and streamed updates."""
+        key = (plan.plan_id, plan.revision)
+        with self._lock:
+            if key in self._rendered_plans:
+                return False
+            self._rendered_plans.add(key)
+            return True
 
     def update(self, stage: str, detail: str = "") -> None:
         with self._lock:

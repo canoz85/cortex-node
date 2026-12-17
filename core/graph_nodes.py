@@ -29,6 +29,7 @@ def create_graph_nodes(
     tools_set: set[str],
     show_raw_llm: bool,
     worker_ports=None,
+    planner_catalog_format: str = "v0",
 ):
     # Validate the supplied Controller ceiling without expanding it to inventory.
     registry = ToolRegistry.from_tools(executable_tools)
@@ -47,6 +48,7 @@ def create_graph_nodes(
     
     planner_node = create_planner_node(
         planner_llm=planner_llm,
+        planner_catalog_format=planner_catalog_format,
         show_raw_llm=show_raw_llm,
         rag_service=rag_service,
         rag_top_k=rag_top_k,

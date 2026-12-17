@@ -16,6 +16,7 @@ from core.graph_messages import (
     ACCEPTED_FINALIZER_PROVENANCE,
     CONVERSATION_PROVENANCE_KEY,
 )
+from core.planner import PLANNER_CATALOG_FORMATS
 from core.planner_memory import project_planner_memory
 from core.logging_utils import configure_logging, get_logger
 from core.logging.console import paint
@@ -36,6 +37,8 @@ DEFAULT_SETTINGS = {
     "embedding_model": "qwen3-embedding:4b", # "nomic-embed-text",
     "rag_top_k": 4,
     "rag_init": "lazy",
+    "planner_catalog_format": "v1",
+    "enable_compute_python": False,
     "raw_llm": False,
     "show_summary": False,
     "verbose": False,
@@ -87,7 +90,9 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "embedding_model": os.getenv("CORTEX_EMBEDDING_MODEL"),
         "rag_top_k": os.getenv("CORTEX_RAG_TOP_K"),
         "rag_init": os.getenv("CORTEX_RAG_INIT"),
+        "planner_catalog_format": os.getenv("CORTEX_PLANNER_CATALOG_FORMAT"),
         "log_level": os.getenv("CORTEX_LOG_LEVEL"),
+        "enable_compute_python": _env_bool("CORTEX_ENABLE_COMPUTE_PYTHON"),
         "raw_llm": _env_bool("CORTEX_RAW_LLM"),
         "show_summary": _env_bool("CORTEX_SHOW_SUMMARY"),
         "verbose": _env_bool("CORTEX_VERBOSE"),
@@ -117,6 +122,7 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "embedding_model": args.embedding_model,
         "rag_top_k": args.rag_top_k,
         "rag_init": getattr(args, "rag_init", None),
+        "planner_catalog_format": getattr(args, "planner_catalog_format", None),
         "raw_llm": args.raw_llm,
         "show_summary": args.show_summary,
         "verbose": args.verbose,
@@ -168,6 +174,11 @@ def parse_args() -> argparse.Namespace:
         help="Ollama model name for the planner (can be same as --model)",
     )
 
+    runtime_group.add_argument(
+        "--planner-catalog-format",
+        choices=PLANNER_CATALOG_FORMATS,
+        help="Planner capability catalog: JSON (v0, default) or compact grouped text (v1).",
+    )
     runtime_group.add_argument(
         "--embedding-model",
         default=None,
@@ -508,6 +519,8 @@ def main():
         embedding_model=str(settings["embedding_model"]),
         rag_top_k=int(settings["rag_top_k"]),
         rag_init=settings["rag_init"],
+        planner_catalog_format=settings["planner_catalog_format"],
+        enable_compute_python=settings["enable_compute_python"] is True,
         show_raw_llm=bool(settings["raw_llm"]),
         gpu_resource_policy=GpuResourcePolicy(
             mode=(

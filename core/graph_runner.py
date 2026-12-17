@@ -134,6 +134,7 @@ def run_prompt(
     started_at = perf_counter()
     owns_live_status = live_status is None
     live_status = live_status or LiveStatus()
+    live_status.verbose = verbose
     live_status.start("planner")
 
     log_event(

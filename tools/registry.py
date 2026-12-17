@@ -135,6 +135,12 @@ TOOL_DEFINITIONS = (
             ("content",), ("Knowledge folder only; not live workspace evidence",),
             use_when="Read a known knowledge-relative text document directly.",
             avoid_when="The target belongs to the workspace or still requires topic-based discovery.")),
+    ToolDefinition("compute_python", "general", mutating=False, enabled_by_default=False,
+        planning=CapabilitySemantics("Compute exact results from supplied data in isolated read-only WASI Python",
+        ("code: inline Python source, print the result",),
+        ("stdout, stderr, exit_code, elapsed_ms",),
+        ("Standard library only, no host files or network, fixed clocks and predictable randomness",
+         "16 KiB source and stdout, 4 KiB stderr, 64 MiB memory, 2 seconds"))),
     ToolDefinition("run_python", "workspace", mutating=True, enabled_by_default=True, planning=CapabilitySemantics(
         "Run an existing workspace Python script", ("path: required .py script",),
         ("exit_code, stdout, stderr",), ("Script-defined side effects; exit success does not prove task success",))),
@@ -383,6 +389,7 @@ def build_tool_registry(workspace_root, knowledge_root, rag_service, model, *, r
     from tools.comfy_ops import get_comfy_tools
     from tools.discovery_ops import get_discovery_tools
     from tools.exec_ops import get_exec_tools
+    from tools.compute_ops import compute_python
     from tools.file_ops import get_file_tools
     from tools.git_ops import get_git_tools
     from tools.info_ops import get_info_tools
@@ -402,6 +409,7 @@ def build_tool_registry(workspace_root, knowledge_root, rag_service, model, *, r
     registry = ToolRegistry.from_tools([
         *get_file_tools(workspace_root, knowledge_dir=knowledge_root),
         *get_exec_tools(workspace_root),
+        compute_python,
         *get_git_tools(workspace_root),
         *get_info_tools(model=model, workspace_dir=workspace_root),
         *get_nexfoliom_tools(),
@@ -426,7 +434,9 @@ def build_tool_registry(workspace_root, knowledge_root, rag_service, model, *, r
     return registry
 
 
-def default_enabled_tools(registry: ToolRegistry) -> list[object]:
+def default_enabled_tools(registry: ToolRegistry, *, enable_compute_python: bool = False) -> list[object]:
     """Deployment projection, independent of any Controller execution ceiling."""
     enabled = {definition.name for definition in TOOL_DEFINITIONS if definition.enabled_by_default}
+    if enable_compute_python is True:
+        enabled.add("compute_python")
     return registry.resolve(enabled & registry.names)

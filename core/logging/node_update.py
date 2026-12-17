@@ -91,6 +91,14 @@ class NodeUpdate:
     has_summary_update: bool = False
 
 
+def accepted_plan_for_display(decision: ControllerDecision) -> ExecutionPlan | None:
+    # Retry and step transitions can also carry updated copies of the plan.
+    if (decision.decision_type == ControllerDecisionType.DISPATCH_BRAIN
+            and decision.reason == "Plan accepted."):
+        return decision.accepted_plan
+    return None
+
+
 def extract_node_update(
     *,
     from_node: str | None,
@@ -167,11 +175,8 @@ def extract_node_update(
         ):
             planner_failure_retryable = True
             planner_retry_detail = f"retry {planning_request.attempt + 1}/{planning_request.max_attempts}"
-        if (
-            controller_decision.reason == "Plan accepted."
-            and controller_decision.accepted_plan is not None
-        ):
-            accepted_plan = controller_decision.accepted_plan
+        accepted_plan = accepted_plan_for_display(controller_decision)
+        if accepted_plan is not None:
             controller_events.append("Plan ready")
         if controller_decision.completion_evidence is not None:
             accepted_completion_message = (

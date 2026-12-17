@@ -1,0 +1,2 @@
+# Optional host binding. See scripts/setup_compute_python.py for the guest.
+wasmtime==51.0.0

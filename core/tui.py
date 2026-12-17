@@ -577,6 +577,18 @@ class CortexTUI:
             else:
                 await asyncio.sleep(0.05)
 
+    def _wait_for_plan_output(self) -> None:
+        """Acknowledge the worker's plan after the UI has flushed preceding text."""
+        printer = self._printer
+        if printer is None or printer.done():
+            return
+        printed = threading.Event()
+        self.stream.enqueue_action(printed.set)
+        # A failed printer must not strand the worker during shutdown.
+        while not printed.wait(timeout=0.1):
+            if printer.done():
+                return
+
     async def flush_output(self) -> None:
         """Wait for queued output before shutdown, including partial final lines."""
         self.stream.flush()
@@ -609,7 +621,7 @@ class CortexTUI:
         heading = self.command_style.paint("You", "heading")
         self.stream.write(f"\n{heading}\n{strip_ansi(prompt)}\n")
         self.running = True
-        self.live_status = LiveStatus(enabled=False)
+        self.live_status = LiveStatus(enabled=False, wait_for_output=self._wait_for_plan_output)
         self.worker = asyncio.create_task(self._execute(prompt, self.live_status))
         return True
 

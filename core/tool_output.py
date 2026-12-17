@@ -54,6 +54,16 @@ def _extract_integrity_and_pagination(
 ) -> tuple[ContentIntegrity, PaginationMetadata | None]:
     if tool_name == "source_snapshot":
         return ContentIntegrity(), None  # Complete internal-write receipt, not paged page text.
+    if tool_name == "compute_python" and isinstance(unwrapped, dict):
+        data = unwrapped.get("data")
+        if isinstance(data, dict):
+            stdout = data.get("stdout_truncated") is True
+            stderr = data.get("stderr_truncated") is True
+            return ContentIntegrity(
+                is_truncated=stdout or stderr, stdout_truncated=stdout, stderr_truncated=stderr,
+                captured_bytes=sum(len(data[k].encode("utf-8")) for k in ("stdout", "stderr")
+                                   if isinstance(data.get(k), str)),
+            ), None
     evidence_fields = {
         "web_fetch": ("text", "truncated", "total_text_bytes"),
         "rendered_web_fetch": ("text", "truncated", "total_text_bytes"),
