@@ -181,6 +181,122 @@ def test_path_prompt_survives_busy_submission_and_runs_verbatim():
         asyncio.run(scenario(pipe))
 
 
+def test_stop_is_local_and_waits_for_the_worker_before_accepting_another_turn():
+    started, release = threading.Event(), threading.Event()
+    prompts = []
+
+    def complete(prompt, status):
+        prompts.append(prompt)
+        assert not status.stop_requested.is_set()
+        if prompt == 'work':
+            started.set()
+            assert release.wait(4)
+            status.check_stop()
+        status.set_outcome('Finished')
+
+    async def scenario(pipe):
+        shell = CortexTUI(complete, input=pipe, output=RecordingOutput())
+        shell.latest_final_answer = 'previous'
+
+        def send(text):
+            shell.editor.text = text
+            return shell.submit()
+
+        assert send('/stop')
+        assert not shell.running and shell.worker is None
+        assert 'Already idle' in ''.join(shell.stream.take())
+        assert send('work')
+        await until(started.is_set)
+        try:
+            assert send('/stop') and send('/stop') and send('/status')
+            assert shell.live_status.stop_requested.is_set()
+            assert 'STOPPING' in ''.join(shell.stream.take())
+            assert 'Stopping' in shell.status_text()[0][1]
+            assert not send('next')
+            assert shell.running and not shell.worker.done()
+        finally:
+            release.set()
+        await shell.worker
+        assert not shell.running and not shell.exit_when_idle
+        assert shell.last_outcome == 'Turn stopped'
+        assert shell.latest_final_answer == 'previous'
+        assert shell.editor.text == 'next' and shell.submit()
+        await shell.worker
+        assert shell.last_outcome == 'Finished'
+        assert prompts == shell.editor.buffer.history.get_strings() == ['work', 'next']
+
+    with create_pipe_input() as pipe:
+        asyncio.run(scenario(pipe))
+
+
+def test_stop_before_worker_start_skips_the_callback():
+    async def scenario(pipe):
+        shell = CortexTUI(lambda *a: pytest.fail('Stopped prompt ran'), input=pipe, output=RecordingOutput())
+        shell.editor.text = 'work'
+        shell.submit()
+        shell.editor.text = '/stop'
+        shell.submit()
+        await shell.worker
+        assert not shell.running and shell.last_outcome == 'Turn stopped'
+
+    with create_pipe_input() as pipe:
+        asyncio.run(scenario(pipe))
+
+
+def test_stop_cannot_discard_a_turn_already_being_saved():
+    with create_pipe_input() as pipe:
+        shell = CortexTUI(lambda *a: pytest.fail('Agent invoked'), input=pipe, output=RecordingOutput())
+        shell.running = True
+        shell.live_status = LiveStatus(enabled=False)
+        shell.live_status.begin_session_commit()
+        shell.editor.text = '/stop'
+        assert shell.submit()
+        assert 'already finished' in ''.join(shell.stream.take())
+        assert not shell.live_status.stop_requested.is_set()
+
+
+def test_stop_interrupts_ollama_stream_without_saving_a_partial_turn(monkeypatch, tmp_path):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def chat(_client, **kwargs):
+        calls.append(kwargs['model'])
+        started.set()
+        assert release.wait(4)
+        yield {'message': {'role': 'assistant', 'content': '{'}, 'done': False}
+        pytest.fail('Generation continued after stop')
+
+    async def scenario(pipe, complete, session_provider):
+        shell = CortexTUI(complete, input=pipe, output=RecordingOutput())
+        before = session_provider()
+        shell.editor.text = 'work'
+        shell.submit()
+        try:
+            await until(started.is_set)
+            shell.editor.text = '/stop'
+            assert shell.submit()
+        finally:
+            release.set()
+        await asyncio.wait_for(shell.worker, 4)
+        assert shell.last_outcome == 'Turn stopped' and not shell.running
+        assert session_provider() is before
+        assert len(calls) == 1
+
+    def run_shell(complete, settings, *, session_provider):
+        with create_pipe_input() as pipe:
+            asyncio.run(scenario(pipe, complete, session_provider))
+        return True
+
+    settings = dict(cli.DEFAULT_SETTINGS, session_file=str(tmp_path / 'session.json'),
+                    rag_init='disabled', memory_llm_enabled=False, gpu_telemetry=False, gpu_handoff=False)
+    monkeypatch.setattr('ollama.Client.chat', chat)
+    monkeypatch.setattr(cli, 'parse_args', lambda: SimpleNamespace(prompt='', resume=False))
+    monkeypatch.setattr(cli, '_build_settings', lambda args: settings)
+    monkeypatch.setattr(cli, 'run_interactive_tui', run_shell)
+    cli.main()
+    assert not cli.load_session(settings['session_file']).recent_conversation
+
+
 def test_status_reads_existing_metrics_and_allowlisted_session_data():
     session = ApplicationSession(completed_turn_count=7, last_enrichment_status='accepted')
     settings = dict(cli.DEFAULT_SETTINGS, api_key='secret-not-for-display')

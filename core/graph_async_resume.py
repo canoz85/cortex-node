@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from core.logging.live_status import current_live_status
 from core.protocol.enums import ControllerDecisionType
 from core.protocol.models import ControllerDecision
 
@@ -46,6 +47,11 @@ class LangGraphAsyncResumeAdapter:
         apply(update)
 
         for _ in range(100):
+            status = current_live_status()
+            # Let the Controller record cancellation when the poller already
+            # woke with that request. Otherwise stop before the next dispatch.
+            if status is not None and not current["execution_state"].working.cancel_requested:
+                status.check_stop()
             turn_update = self._controller_adapter(current)
             if not isinstance(turn_update, dict):
                 raise TypeError("Controller adapter returned no state update.")

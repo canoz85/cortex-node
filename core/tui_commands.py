@@ -22,6 +22,7 @@ class LocalCommands:
         self.registry: dict[str, Command] = {}
         self.register(Command('/copy', 'Copy the latest answer.', self.copy))
         self.register(Command('/status', 'Show runtime, models and available usage.', self.status))
+        self.register(Command('/stop', 'Stop the active turn and return to the prompt.', self.stop))
         self.register(Command('/help', 'List local commands and usage.', self.help))
         self.register(Command('/clear', 'Clear terminal display; keep the session.', self.clear))
 
@@ -55,9 +56,24 @@ class LocalCommands:
         ]))
         self.message('Enter: newline | Alt+Enter / F2: submit | Ctrl+Q: exit after turn')
 
+    def stop(self) -> None:
+        shell = self.shell
+        if not shell.running or shell.live_status is None:
+            self.message('Already idle.')
+        elif shell.live_status.stop_requested.is_set():
+            self.message('Already stopping.')
+        elif shell.live_status.request_stop():
+            self.message('Stopping this turn. An active tool may need to finish.')
+            shell.app.invalidate()
+        else:
+            self.message('Turn already finished. Saving session.')
+
     def status(self) -> None:
         shell = self.shell
-        rows = [('Runtime', 'RUNNING' if shell.running else 'IDLE'),
+        runtime = 'RUNNING' if shell.running else 'IDLE'
+        if shell.running and shell.live_status and shell.live_status.stop_requested.is_set():
+            runtime = 'STOPPING'
+        rows = [('Runtime', runtime),
                 ('Last outcome', shell.last_outcome)]
         if shell.exit_when_idle:
             rows.append(('Exit', 'Waiting for active turn'))
@@ -84,7 +100,7 @@ class LocalCommands:
     def copy(self) -> None:
         shell = self.shell
         answer = shell.latest_final_answer
-        if shell.live_status is not None:
+        if shell.live_status is not None and not shell.live_status.stop_requested.is_set():
             answer = shell.live_status.command_snapshot()['final_answer'] or answer
         if not answer:
             self.message('No answer available to copy yet.', 'warning')

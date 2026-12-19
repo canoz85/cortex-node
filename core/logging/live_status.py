@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import sys
 import threading
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
 _CURRENT: contextvars.ContextVar["LiveStatus | None"] = contextvars.ContextVar(
     "cortex_live_status", default=None
 )
+
+
+class TurnStopped(asyncio.CancelledError):
+    """Local turn cancellation must bypass provider error handling and retries."""
 
 
 def format_token_count(total: int) -> str:
@@ -108,8 +113,33 @@ class LiveStatus:
         self._visible = False
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        # The spinner's stop event is cleared by start(). A user request may
+        # arrive before the worker starts and must survive that transition.
+        self.stop_requested = threading.Event()
+        self._committing = False
+        self.on_stop: Callable[[], None] | None = None
         self._thread: threading.Thread | None = None
         self._token = None
+
+    def request_stop(self) -> bool:
+        with self._lock:
+            if self._committing:
+                return False
+            self.stop_requested.set()
+            wake = self.on_stop
+        if wake is not None:
+            wake()
+        return True
+
+    def begin_session_commit(self) -> None:
+        """Resolve a concurrent stop before publishing the new session."""
+        with self._lock:
+            self.check_stop()
+            self._committing = True
+
+    def check_stop(self) -> None:
+        if self.stop_requested.is_set():
+            raise TurnStopped()
 
     def start(self, stage: str = "planner", detail: str = "") -> None:
         with self._lock:

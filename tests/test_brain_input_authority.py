@@ -97,8 +97,8 @@ def test_action_selection_instructions_reach_brain_with_or_without_successful_ev
     assert outcome.kind == BrainOutcomeKind.TOOL_REQUESTED
     assert len(model.calls) == 1
     policy = model.calls[0][0].content
-    assert "Prefer direct execution using the primary capability when the step provides sufficient execution intent" in policy
-    assert "no unresolved uncertainty, safety concern, missing prerequisite or observed failure blocks execution" in policy
+    assert "Prefer direct execution using the primary capability when the operation is clear and safe" in policy
+    assert "prerequisites are met, and intermediate calls offer no material benefit" in policy
     assert "Do not replace or delay that action with unrelated preparation." in policy
     assert "Use observation or discovery only to materially reduce uncertainty, establish a required prerequisite, perform verification required by the step, or investigate an observed failure or blocker." in policy
     assert "Tool availability alone is not a reason to observe." in policy
@@ -111,6 +111,55 @@ def test_action_selection_instructions_reach_brain_with_or_without_successful_ev
     if prior_success:
         evidence = next(m.content for m in model.calls[0] if m.content.startswith("Execution evidence v1:"))
         assert json.loads(evidence.split("\n", 1)[1])["current_attempts"][0]["success"] is True
+
+
+@pytest.mark.parametrize("success", [True, False], ids=["mismatch", "tool-error"])
+def test_incremental_execution_contract_with_an_unsatisfied_check(success):
+    """Check the policy and evidence available for a correction, without judging model choices."""
+    service, model, context = setup()
+    step = context.active_step.model_copy(update={
+        "title": "Check the report total",
+        "description": "Find the report whose total matches the reference value of 42.",
+        "primary_tool": "read_file",
+    })
+    record = ToolExecutionRecord(
+        execution_id=context.identity.execution_id, plan_id=context.active_plan.plan_id,
+        plan_revision=context.active_plan.revision,
+        step_id=step.step_id, tool_name="read_file", arguments={"path": "first.txt"},
+        result=ToolResult(request_id="check", success=success,
+                          message="Read report" if success else "File missing",
+                          data={"content": "Total 41"} if success else None),
+    )
+    context = context.model_copy(update={
+        "context": ExecutionContext(user_request="Check first.txt and second.txt for the matching report."),
+        "active_plan": context.active_plan.model_copy(update={"steps": (step,)}),
+        "active_step": step, "tool_execution_history": (record,), "last_tool_result": record.result,
+    })
+    model.reply = AIMessage(content="", tool_calls=[{
+        "name": "read_file", "args": {"path": "second.txt"}, "id": "next-report",
+    }])
+    outcome = service.run(context)
+    assert outcome.kind == BrainOutcomeKind.TOOL_REQUESTED
+    assert outcome.step_id == step.step_id
+    assert outcome.tool_request.arguments == {"path": "second.txt"}
+    messages, = model.calls
+    policy = messages[0].content
+    assert "intermediate result needed by the step" in policy
+    assert "test an uncertain assumption that affects the next action" in policy
+    assert "Keep each call within the tool's stated limits" in policy
+    assert "independently verifiable operations within the active step" in policy
+    assert "when an intermediate result can guide the next decision" in policy
+    assert "Check the observed result against expectations before choosing a dependent action" in policy
+    assert "adapt within the step using authorized tools" in policy
+    assert "Supply required inputs explicitly unless the tool guarantees that state persists across calls" in policy
+    assert "Do not repeat an identical successful call on this step except to poll an unfinished job" in policy
+    evidence = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
+    attempt, = json.loads(evidence.split("\n", 1)[1])["current_attempts"]
+    assert attempt["success"] is success
+    if success:
+        assert attempt["evidence"] == record.result.data
+    else:
+        assert attempt["error"]["message"] == record.result.message
 
 
 def test_general_reasoning_guidance_limits_speculation_and_preserves_explicit_constraints():

@@ -491,6 +491,37 @@ def test_local_polling_observes_only_the_provider_status_call():
     ]
 
 
+def test_turn_stop_wakes_the_current_poll_and_preserves_controller_cancellation():
+    from datetime import timedelta
+    from core.logging.live_status import LiveStatus, TurnStopped
+
+    status = LiveStatus(enabled=False)
+    graph = _compiled_resume_graph([])
+    tool = FakeStatusTool(_status_output(AsyncJobStatus.RUNNING))
+    runtime = LocalAsyncPollingRuntime(
+        compiled_graph=graph, tools=[tool], sleep=lambda _: status.request_stop(),
+        now_utc=lambda: OBSERVED_AT - timedelta(seconds=1),
+    )
+
+    class App:
+        async_runtime = runtime
+
+        def stream(self, initial_state, config):
+            state = {"execution_state": _execution_state(), "controller_decision": _await_decision()}
+            graph.update_state(config, state, as_node="controller")
+            yield {"controller": state}
+
+    try:
+        with pytest.raises(TurnStopped):
+            run_prompt(App(), "work", run_id="run-1", live_status=status)
+    finally:
+        status.stop()
+    assert status.on_stop is None
+    assert not tool.invocations
+    snapshot = graph.get_state({"configurable": {"thread_id": "run-1"}})
+    assert snapshot.values["controller_decision"].decision_type == ControllerDecisionType.CANCEL
+
+
 def test_local_cancellation_interrupts_wait_without_polling_provider():
     brain_invocations: list[ExecutionState] = []
     compiled_graph = _compiled_resume_graph(brain_invocations)

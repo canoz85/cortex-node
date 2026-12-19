@@ -21,9 +21,9 @@ from core.planner_memory import project_planner_memory
 from core.logging_utils import configure_logging, get_logger
 from core.logging.console import paint
 from core.logging.renderer import render_startup, render_system_message, render_usage_summary
-from core.logging.live_status import LiveStatus
+from core.logging.live_status import LiveStatus, TurnStopped
 
-from core.graph import RAG_INIT_MODES, build_app, run_prompt
+from core.graph import RAG_INIT_MODES, TurnStopCallback, build_app, run_prompt
 from core.graph_runner import PendingClarification
 from core.runtime.gpu_resources import GpuResourceMode, GpuResourcePolicy
 
@@ -333,7 +333,7 @@ def create_optional_memory_updater(settings: dict) -> LLMMemoryUpdater | None:
 
     llm = ChatOllama(
         model=str(settings["model_planner"]), temperature=0,
-        num_predict=2048, client_kwargs={"timeout": 30},
+        num_predict=2048, client_kwargs={"timeout": 30}, callbacks=[TurnStopCallback()],
     )
     return LLMMemoryUpdater(LangChainMemoryProposalProvider(
         llm,
@@ -581,7 +581,9 @@ def main():
             pending_clarification=pending_clarification,
             clarification_sink=clarification_updates,
         )
+        live_status.check_stop()
         if clarification_updates:
+            live_status.begin_session_commit()
             pending_clarification = clarification_updates[0]
             session = ApplicationSession(
                 conversation_memory=session.conversation_memory,
@@ -652,6 +654,7 @@ def main():
             if removed:
                 logger.info("Conversation turns compacted: count=%s", removed)
             recent = compacted
+        live_status.begin_session_commit()
         session = ApplicationSession(
             conversation_memory=memory,
             recent_conversation=recent,
@@ -699,10 +702,16 @@ def main():
         return first_line.strip()
 
     def complete_turn(user_prompt: str, live_status: LiveStatus | None = None) -> str:
+        nonlocal pending_clarification
         live_status = live_status or LiveStatus()
         live_status.start("planner")
         try:
+            live_status.check_stop()
             return _complete_turn(user_prompt, live_status)
+        except TurnStopped:
+            pending_clarification = None
+            live_status.set_outcome("Turn stopped")
+            raise
         except Exception:
             live_status.set_outcome("Runtime failed")
             raise

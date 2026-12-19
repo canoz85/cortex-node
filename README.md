@@ -171,6 +171,9 @@ and keeps your draft editable. Submit again when ready. Output is queued and
 printed above the editor with prompt_toolkit's
 `run_in_terminal`, preserving the active draft and cursor. **Ctrl-Up/Ctrl-Down**
 recall in-memory prompt history; plain Up/Down move within the draft.
+Submit **`/stop`** to stop the active turn and keep the shell open. The status
+shows **Stopping** until the worker finishes. A running tool may need to
+finish, and its effects are not reversed. Submit **`/help`** for local commands.
 **Ctrl-Q**, **Ctrl-D** on an empty editor, or submitting `exit`/`quit` exits;
 when busy, Ctrl-Q waits for the active turn and its queued output to finish.
 
