@@ -17,7 +17,7 @@ from core.graph_messages import (
 )
 from core.logging.node_update import extract_node_update
 from core.logging.renderer import render_node_update, render_usage_summary
-from core.logging.live_status import LiveStatus
+from core.logging.live_status import LiveStatus, TurnStopped
 from core.logging_utils import get_logger, log_event
 from core.memory.terminal import AcceptedCompletion, CompletedTurnEvidence
 from core.memory import TurnStatus
@@ -194,9 +194,11 @@ def run_prompt(
 
     try:
         while True:
+            live_status.check_stop()
             latest_controller_decision = None
 
             for event in events:
+                live_status.check_stop()
                 for node_name, value in event.items():
                     if not isinstance(value, dict):
                         continue
@@ -230,6 +232,7 @@ def run_prompt(
                     render_node_update(node_update, verbose=verbose)
 
                     from_node = node_name
+                live_status.check_stop()
 
             if (
                 async_runtime is None
@@ -240,13 +243,24 @@ def run_prompt(
                 break
 
             live_status.update("async_wait", latest_controller_decision.async_job_id or "")
-            events = async_runtime.wake_and_resume(
-                config=graph_config,
-                wake=AsyncExecutionWake(
-                    execution_id=execution_state.protocol_visible.identity.execution_id,
-                    async_job_id=latest_controller_decision.async_job_id,
-                ),
-            )
+            if hasattr(async_runtime, "request_cancel"):
+                live_status.on_stop = lambda: async_runtime.request_cancel(run_id)
+            try:
+                live_status.check_stop()
+                events = async_runtime.wake_and_resume(
+                    config=graph_config,
+                    wake=AsyncExecutionWake(
+                        execution_id=execution_state.protocol_visible.identity.execution_id,
+                        async_job_id=latest_controller_decision.async_job_id,
+                    ),
+                )
+            finally:
+                live_status.on_stop = None
+    except TurnStopped:
+        close = getattr(events, "close", None)
+        if close is not None:
+            close()
+        raise
     except Exception:
         live_status.stop()
         raise

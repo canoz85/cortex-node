@@ -4,6 +4,7 @@ from typing import Any, Callable
 
 
 from langchain_ollama import ChatOllama
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph
@@ -16,6 +17,7 @@ from core.graph_nodes import create_graph_nodes
 from core.graph_routing import route_after_controller
 from core.graph_worker_runtime import GraphWorkerRuntimePorts
 from core.graph_runner import run_prompt
+from core.logging.live_status import current_live_status
 from core.graph_async_resume import LangGraphAsyncResumeAdapter
 from core.rag import WorkspaceRAG
 from core.runtime.async_poller import CheckpointedGraphApp, LocalAsyncPollingRuntime
@@ -112,8 +114,24 @@ def _tool_names(tools: list[Any]) -> frozenset[str]:
     )
 
 
+class TurnStopCallback(BaseCallbackHandler):
+    """Interrupt synchronous Ollama generation at the next streamed chunk."""
+
+    def on_chat_model_start(self, *args, **kwargs):
+        _check_turn_stop()
+
+    def on_llm_new_token(self, token, **kwargs):
+        _check_turn_stop()
+
+
+def _check_turn_stop() -> None:
+    status = current_live_status()
+    if status is not None:
+        status.check_stop()
+
+
 def _default_chat_model_factory(model: str, temperature: float) -> Any:
-    return ChatOllama(model=model, temperature=temperature)
+    return ChatOllama(model=model, temperature=temperature, callbacks=[TurnStopCallback()])
 
 
 def _load_sap_system_prompt(project_root: Path) -> str | None:
@@ -187,6 +205,7 @@ def _register_state_node(
     resource_observer: RuntimeGpuObserver | None = None,
 ) -> None:
     def _state_node(state: AgentState) -> Any:
+        _check_turn_stop()
         if (
             resource_observer is not None
             and resource_observer.should_observe_graph_node(name)
@@ -260,7 +279,6 @@ def _build_tool_transport_state(state: AgentState) -> AgentState:
 def _wrap_tool_node_for_protocol_request_id(tool_node: Any) -> StateNodeCallable:
     def _tool_node_adapter(state: AgentState) -> Any:
         transport_state = _build_tool_transport_state(state)
-        from core.logging.live_status import current_live_status
         status = current_live_status()
         if status is not None:
             request = state.get("execution_state")

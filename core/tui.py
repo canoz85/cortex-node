@@ -27,7 +27,7 @@ from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.styles import DynamicStyle, Style
 from prompt_toolkit.layout import HSplit, VSplit, Layout, Window
 
-from core.logging.live_status import LiveStatus, format_token_count
+from core.logging.live_status import LiveStatus, TurnStopped, format_token_count
 from core.terminal_style import TerminalStyle, strip_ansi
 from core.tui_commands import LocalCommands
 
@@ -487,7 +487,10 @@ class CortexTUI:
                      "async_wait": "Async wait"}.get(snap.stage, "Running")
             target = ""
             blocked = time.monotonic() < self._blocked_until
-            if blocked:
+            if self.live_status.stop_requested.is_set():
+                phase = "Stopping"
+                blocked = True
+            elif blocked:
                 phase = "Busy - not sent" if width < 60 else "Busy - draft kept, send after this turn"
             elif snap.active_tool:
                 phase = "Tool " + snap.active_tool
@@ -627,7 +630,11 @@ class CortexTUI:
 
     async def _execute(self, prompt: str, status: LiveStatus) -> None:
         try:
+            status.check_stop()
             await asyncio.to_thread(self.complete_turn, prompt, status)
+            status.check_stop()
+        except TurnStopped:
+            self.last_outcome = "Turn stopped"
         except Exception as exc:
             self.last_outcome = f"Error: {type(exc).__name__}"
             self.stream.write(f"\n[error] {type(exc).__name__}: {exc}\n")
@@ -635,7 +642,7 @@ class CortexTUI:
             self.last_outcome = status.snapshot().outcome or "Turn ended"
         finally:
             answer = status.command_snapshot()['final_answer']
-            if answer is not None:
+            if answer is not None and not status.stop_requested.is_set():
                 self.latest_final_answer = answer
             self.running = False
             self._blocked_until = 0.0

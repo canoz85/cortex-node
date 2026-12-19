@@ -1,9 +1,16 @@
 # Local terminal commands
 
-Submit `/help`, `/status`, `/copy` or `/clear` with Alt+Enter or F2. These
+Submit `/help`, `/status`, `/stop`, `/copy` or `/clear` with Alt+Enter or F2. These
 commands also work while an execution is running. They do not enter prompt
 history, invoke the agent, or save the session. Normal application shutdown
 still uses the existing session-save behavior.
+
+`/stop` signals the current worker and leaves the shell open. Model streaming
+stops at the next chunk, and a local polling wait can wake immediately. A
+blocking request or tool may need to return first. The shell shows `Stopping`
+and keeps the next draft editable until the worker exits. Stopping does not
+undo tool effects or cancel a remote job. Repeating the command while stopping
+or idle has no effect on the next turn.
 
 Unknown single-line commands and invalid arguments leave the draft in place
 for editing. A path such as /src/main.py or a multiline request beginning with
