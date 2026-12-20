@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -98,7 +100,7 @@ def render(value):
 def test_only_accepted_revisions_render_once_across_dispatch_and_stream(capsys):
     initial = plan()
     revised = initial.model_copy(update={"revision": 2, "steps": (
-        ExecutionStep(step_id="inspect", title="Inspect one file"),
+        ExecutionStep(step_id="inspect", title="Inspect one file", description="Read the first entry."),
     )})
     decision = ControllerDecision(
         decision_type=ControllerDecisionType.DISPATCH_BRAIN,
@@ -121,7 +123,9 @@ def test_only_accepted_revisions_render_once_across_dispatch_and_stream(capsys):
         retry = decision.model_copy(update={"reason": "retry_step", "accepted_plan": revised})
         render_plan_before_brain(retry)
         render({"controller_decision": retry})
-        assert capsys.readouterr().out.count("Plan") == 1
+        output = capsys.readouterr().out
+        assert output.count("Plan") == 1
+        assert "Read the first entry." not in output
 
         revision = decision.model_copy(update={"accepted_plan": revised})
         render_plan_before_brain(revision)
@@ -129,9 +133,31 @@ def test_only_accepted_revisions_render_once_across_dispatch_and_stream(capsys):
         render({"controller_decision": decision})
         output = capsys.readouterr().out
         assert output.count("Inspect one file") == 1
+        assert output.count("     Read the first entry.") == 1
         assert "Retrieve file list" not in output
     finally:
         status.stop()
+
+
+def test_accepted_descriptions_are_muted_and_preserve_explicit_lines(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdout, "transcript_color", True, raising=False)
+    accepted = ExecutionPlan(plan_id="files", steps=(
+        ExecutionStep(step_id="list", title="\x1b[31mList files\x1b[0m", primary_tool="list_files",
+                      description="Include \x1b[31mhidden\x1b[0m files.\nKeep their paths."),
+        ExecutionStep(step_id="explain", title="Explain", description="Group by folder."),
+    ))
+    render({"controller_decision": ControllerDecision(
+        decision_type=ControllerDecisionType.DISPATCH_BRAIN,
+        next_worker=WorkerRole.BRAIN,
+        reason="Plan accepted.",
+        accepted_plan=accepted,
+    )})
+    assert (
+        "  1. List files  (list_files)\n"
+        "\x1b[90m     Include hidden files.\n     Keep their paths.\x1b[0m\n"
+        "  2. Explain\n"
+        "\x1b[90m     Group by folder.\x1b[0m\n"
+    ) in capsys.readouterr().out
 
 
 def test_default_does_not_retain_redundant_plan_and_tool_request_blocks(capsys):

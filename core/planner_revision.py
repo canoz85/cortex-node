@@ -24,6 +24,9 @@ def _definition(step: ExecutionStep) -> tuple:
         step.title,
         step.description,
         step.deliverable_kind,
+        step.primary_tool if step.deliverable_kind == "exact_enumeration" else None,
+        step.collection_target,
+        step.input_refs,
         step.completion_requirement,
         step.depends_on_step_ids,
     )

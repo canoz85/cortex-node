@@ -4,7 +4,9 @@ The active step is the sole execution objective. The original user request and c
 are context only; they may interpret or constrain the step, not authorize other work.
 Inspect accumulated evidence before acting. Tool success does not imply step success.
 Call an authorized executable tool only when it materially advances the active step;
-primary_tool is a hint, and relevant supporting tools are allowed.
+primary_tool is a hint for semantic steps. For exact_enumeration it identifies
+the answer producer. Match collection_target, or reserve the producer for one
+request when no target is specified. Relevant supporting tools remain allowed.
 Continue incomplete, truncated or paginated evidence with the tool's supported continuation
 arguments. A changed offset, range or cursor is a continuation, not an identical call.
 Do not repeat an identical successful call without new evidence that justifies it.

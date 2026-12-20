@@ -182,6 +182,7 @@ class CortexTUI:
 
     def _prepare_render(self, app: Application) -> None:
         size = app.output.get_size()
+        self.stream.transcript_width = size.columns
         # Measure wrapped content once per frame, including the cursor cell.
         # PTK owns scrolling and cursor visibility beyond the available rows.
         limit = max(2, min(6, size.rows - 3))  # Two borders and the toolbar.

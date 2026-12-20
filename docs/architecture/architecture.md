@@ -89,6 +89,15 @@ protocol authority.
 messages and accepted Finalizer answers; Brain, tool, and Controller transport are
 excluded. Clarification is typed current input, not tool evidence.
 
+Session messages have stable identities. Controller snapshots their typed metadata
+alongside the retained text for planning. Planner can select required messages by
+opaque `input_refs` on each step. Controller checks that selection against the
+snapshot and live messages, then binds it to the execution, plan revision and step.
+Only the active selection reaches Brain. Neither a historical user message nor a
+previous assistant answer can authorize tools or satisfy current evidence checks.
+See [execution input continuity](../implementation/execution-input-continuity.md)
+for recovery, budgets and the proposed compute handoff.
+
 LangGraph supplies current production snapshot persistence and presentation. It is
 not lifecycle or worker-routing authority, and its checkpoints or traversal history
 are not a CEP accepted-event journal. Production does not currently claim the

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import shutil
+import sys
+
 from core.protocol.enums import BrainOutcome, PlannerOutcome
 from core.logging.node_update import NodeUpdate, accepted_plan_for_display
 from core.protocol.models import ControllerDecision, ExecutionPlan
@@ -30,7 +33,8 @@ def _render_plan(plan: ExecutionPlan, *, verbose: bool) -> None:
     if verbose:
         _print_controller_event("Plan ready")
     print("\n" + paint("\u2500\u2500 Plan", "heading"))
-    print(strip_ansi(format_accepted_plan(plan)))
+    width = getattr(sys.stdout, "transcript_width", None) or shutil.get_terminal_size().columns
+    print(format_accepted_plan(plan, width=width))
     print(flush=True)
 
 
@@ -56,6 +60,9 @@ def _render_node_update(node_update: NodeUpdate, *, verbose: bool = False) -> No
                 node_update.accepted_plan,
                 verbose=verbose and "Plan ready" in node_update.controller_events,
             )
+    elif node_update.clarification_prompt:
+        print("\n" + paint("Question", "heading"))
+        print(strip_ansi(node_update.clarification_prompt))
     elif node_update.planner_result is not None and not node_update.planner_failure_retryable:
         planner = node_update.planner_result
         # Wait for acceptance before showing steps. Direct replies have their own answer event.

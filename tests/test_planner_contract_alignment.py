@@ -86,7 +86,7 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
 
 
 @pytest.mark.parametrize("omit", [False, True])
-def test_provider_accepts_null_or_omitted_hint_and_preserves_exact_scope(omit):
+def test_provider_requires_an_explicit_exact_producer_even_when_available(omit):
     payload = proposal(tool=None)
     step = payload["steps"][0]
     step.update(title="List files", description="List all root files", deliverable_kind="exact_enumeration")
@@ -94,9 +94,19 @@ def test_provider_accepts_null_or_omitted_hint_and_preserves_exact_scope(omit):
         del step["primary_tool"]
     provider, _ = ollama_provider(payload)
     result = PlannerService(provider=provider).run(planner_input(planner_route="info"))
-    accepted = result.proposed_plan
-    assert accepted.steps[0].primary_tool is None
+    assert result.proposed_plan is None
+    assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+    assert "primary_tool" in planner_retry_feedback(result).message
+
+
+def test_provider_preserves_exact_target_and_info_ceiling():
+    payload = proposal(tool="list_files")
+    payload["steps"][0].update(deliverable_kind="exact_enumeration", collection_target={"path": "src"})
+    provider, _ = ollama_provider(payload)
+    accepted = PlannerService(provider=provider).run(planner_input(planner_route="info")).proposed_plan
+    assert accepted.steps[0].primary_tool == "list_files"
     assert accepted.steps[0].deliverable_kind == "exact_enumeration"
+    assert dict(accepted.steps[0].collection_target) == {"path": "src"}
     assert "list_files" in accepted.available_tools and "write_file" not in accepted.available_tools
 
 

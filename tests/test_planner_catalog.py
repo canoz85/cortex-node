@@ -48,6 +48,10 @@ def decode_v1(text):
         for flag in flags:
             if flag == "Paginated":
                 card["pagination"] = True
+            elif flag == "exact_enumeration":
+                card["exact_enumeration"] = True
+            elif flag.startswith("target_fields="):
+                card["target_fields"] = tuple(flag.split("=", 1)[1].split(","))
             else:
                 assert flag in ("Asynchronous poll", "Asynchronous submission")
                 card["async_kind"] = flag.removeprefix("Asynchronous ")

@@ -19,6 +19,7 @@ from core.graph_messages import (
 from core.planner import PLANNER_CATALOG_FORMATS
 from core.planner_memory import project_planner_memory
 from core.logging_utils import configure_logging, get_logger
+from core.debug import raw_history_diagnostics
 from core.logging.console import paint
 from core.logging.renderer import render_startup, render_system_message, render_usage_summary
 from core.logging.live_status import LiveStatus, TurnStopped
@@ -40,6 +41,7 @@ DEFAULT_SETTINGS = {
     "planner_catalog_format": "v1",
     "enable_compute_python": False,
     "raw_llm": False,
+    "raw_llm_history": False,
     "show_summary": False,
     "verbose": False,
     "tui": True,
@@ -94,6 +96,7 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "log_level": os.getenv("CORTEX_LOG_LEVEL"),
         "enable_compute_python": _env_bool("CORTEX_ENABLE_COMPUTE_PYTHON"),
         "raw_llm": _env_bool("CORTEX_RAW_LLM"),
+        "raw_llm_history": _env_bool("CORTEX_RAW_LLM_HISTORY"),
         "show_summary": _env_bool("CORTEX_SHOW_SUMMARY"),
         "verbose": _env_bool("CORTEX_VERBOSE"),
         "tui": _env_bool("CORTEX_TUI"),
@@ -124,6 +127,7 @@ def _build_settings(args: argparse.Namespace) -> dict:
         "rag_init": getattr(args, "rag_init", None),
         "planner_catalog_format": getattr(args, "planner_catalog_format", None),
         "raw_llm": args.raw_llm,
+        "raw_llm_history": getattr(args, "raw_llm_history", None),
         "show_summary": args.show_summary,
         "verbose": args.verbose,
         "tui": getattr(args, "tui", None),
@@ -239,7 +243,12 @@ def parse_args() -> argparse.Namespace:
         dest="raw_llm",
         action="store_true",
         default=None,
-        help="Enable raw LLM responses (debug view) in red/italic ANSI output.",
+        help="Mirror sanitized raw exchanges to the console. Historical payloads stay hidden.",
+    )
+    output_group.add_argument(
+        "--raw-llm-history", action=argparse.BooleanOptionalAction, default=None,
+        help="Local development only. Write private Planner and Brain prompts, history and "
+             "responses to the raw LLM file. Never share this file.",
     )
 
     output_group.add_argument(
@@ -399,6 +408,7 @@ def load_session(session_path: str) -> ApplicationSession:
             print(f"[Info] Resumed previous session from {session_path}")
             return ApplicationSession(
                 memory, recent, legacy_summary, count, start, end, enrichment_status,
+                **({"session_id": data["session_id"]} if "session_id" in data else {}),
             )
         except Exception as e:
             print(f"[Warning] Failed to load session file: {e}", file=sys.stderr)
@@ -420,6 +430,7 @@ def save_session(
         session_data = {
             "session_schema_version": 2,
             "conversation_memory": session.conversation_memory.model_dump(mode="json"),
+            "session_id": session.session_id,
             "recent_conversation": messages_to_dict(
                 list(bounded_recent_conversation(session.recent_conversation))
             ),
@@ -509,6 +520,11 @@ def main():
     settings = _build_settings(args)
     configure_logging(level=str(settings["log_level"]), json_logs=bool(settings["json_logs"]))
     logger = get_logger(__name__)
+    raw_history = settings.get("raw_llm_history") is True
+    if raw_history:
+        print("[Privacy warning] Full Planner and Brain history logging is enabled. "
+              "The raw LLM file may contain private messages, datasets, code and tool arguments. "
+              "Use a private local file and do not share it.", file=sys.stderr)
 
     app = build_app(
         workspace_dir=str(settings["workspace"]),
@@ -568,6 +584,7 @@ def main():
             app,
             user_prompt,
             history=list(session.recent_conversation),
+            session_id=session.session_id,
             rolling_summary=session.legacy_rolling_summary,
             show_summary=bool(settings["show_summary"]),
             completed_turn_evidence=terminal_evidence,
@@ -586,6 +603,7 @@ def main():
             live_status.begin_session_commit()
             pending_clarification = clarification_updates[0]
             session = ApplicationSession(
+                session_id=session.session_id,
                 conversation_memory=session.conversation_memory,
                 recent_conversation=bounded_recent_conversation(history),
                 legacy_rolling_summary=legacy_summary,
@@ -656,6 +674,7 @@ def main():
             recent = compacted
         live_status.begin_session_commit()
         session = ApplicationSession(
+            session_id=session.session_id,
             conversation_memory=memory,
             recent_conversation=recent,
             legacy_rolling_summary=legacy_summary,
@@ -707,7 +726,8 @@ def main():
         live_status.start("planner")
         try:
             live_status.check_stop()
-            return _complete_turn(user_prompt, live_status)
+            with raw_history_diagnostics(raw_history):
+                return _complete_turn(user_prompt, live_status)
         except TurnStopped:
             pending_clarification = None
             live_status.set_outcome("Turn stopped")

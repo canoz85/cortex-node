@@ -3,8 +3,11 @@
 import re
 
 from core.planner_limits import PLANNER_LENGTH_DIAGNOSTIC
-from core.planner_validation import INFO_REQUIRES_RUNTIME_EVIDENCE
+from core.planner_validation import (
+    EXACT_PRODUCER_REQUIRED, INFO_REQUIRES_RUNTIME_EVIDENCE, INVALID_COLLECTION_TARGET,
+)
 from core.protocol.enums import PlanningFailureCategory
+from core.protocol.historical_inputs import INPUT_ERRORS
 from core.protocol.models import PlannerResult, PlanningFeedback
 
 
@@ -20,7 +23,11 @@ def planner_retry_feedback(result: PlannerResult) -> PlanningFeedback | None:
     reason = result.message.removeprefix("Planner proposal is invalid: ").removeprefix(
         "Planner output is invalid (PlannerInvalidOutputError): "
     )
+    if any(reason == f"{code}: {hint}" for code, hint in INPUT_ERRORS.items()):
+        return PlanningFeedback(code="historical_input", message=reason)
     safe = reason in {
+        EXACT_PRODUCER_REQUIRED,
+        INVALID_COLLECTION_TARGET,
         INFO_REQUIRES_RUNTIME_EVIDENCE,
         PLANNER_LENGTH_DIAGNOSTIC,
         "PLAN_PROPOSED requires at least one step",

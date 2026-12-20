@@ -164,11 +164,19 @@ class PortableExecutionRuntime:
     ):
         protocol = execution_state.protocol_visible
         if controller_input.active_step is not None:
-            accepted_step(
-                controller_input.active_plan,
-                controller_input.active_step,
-                controller_input.cursor,
-            )
+            try:
+                accepted_step(
+                    controller_input.active_plan,
+                    controller_input.active_step,
+                    controller_input.cursor,
+                )
+            except ValueError:
+                # Let Controller return a structured scope error before evaluating
+                # completion on stale historical work.
+                step = controller_input.active_step
+                if not (step.input_refs or step.input_binding_id is not None):
+                    raise
+                return controller_input, protocol.accepted_requirements, None, protocol.resolved_coverages
         assessment, frozen = self._completion_service.evaluate(
             controller_input.identity,
             controller_input.active_plan,

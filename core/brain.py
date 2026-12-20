@@ -7,6 +7,9 @@ from typing import Protocol
 from core.protocol.enums import BrainOutcomeKind
 from core.protocol.models import BrainInput, BrainOutcome
 from core.protocol.completion_identity import fingerprint
+from core.protocol.historical_inputs import (
+    HISTORY_AND_EVIDENCE_BYTES, HistoricalInputError, historical_block,
+)
 from core.brain_inspection import displayed_records, inspectable_values
 from core.brain_evidence_policy import (
     MAX_VALUE_CHARS, PAYLOAD_CHARS, compact_value,
@@ -62,9 +65,14 @@ class BrainService:
                 outcome=BrainOutcomeKind.INVALID_OUTPUT,
                 error_code="active_step_required", message="Brain requires an authorized active step.",
             )
-        messages = _build_execution_messages(
-            system_prompt=self.agent_system_prompt, brain_input=brain_input,
-        )
+        try:
+            messages = _build_execution_messages(
+                system_prompt=self.agent_system_prompt, brain_input=brain_input,
+            )
+        except HistoricalInputError as exc:
+            return BrainOutcome(outcome=BrainOutcomeKind.INVALID_OUTPUT,
+                                step_id=brain_input.active_step.step_id,
+                                error_code=exc.code, message=str(exc))
         messages.insert(-1, BrainMessage(role="system", content=BRAIN_OUTPUT_PROTOCOL))
         return self.provider.generate(brain_input, tuple(messages))
 
@@ -72,6 +80,7 @@ class BrainService:
 def _build_step_progress_messages(
     *,
     brain_input: BrainInput,
+    payload_chars: int = PAYLOAD_CHARS,
 ) -> list[BrainMessage]:
 
     history = brain_input.tool_execution_history
@@ -167,7 +176,7 @@ def _build_step_progress_messages(
                       for group, _ in groups for item in payload[group])
         return len(encoded) + reserve
 
-    def add(group, item, limit=PAYLOAD_CHARS):
+    def add(group, item, limit=payload_chars):
         payload[group].append(item)
         if size() <= limit:
             return True
@@ -180,7 +189,7 @@ def _build_step_progress_messages(
     full_active = [project(record, ref, index) for _, record, ref, index in active]
     payload["current_attempts"] = full_active
     payload["omitted_record_count"] -= len(active)
-    active_fits = size() <= PAYLOAD_CHARS
+    active_fits = size() <= payload_chars
     if not active_fits:
         payload["current_attempts"] = []
         payload["omitted_record_count"] += len(active)
@@ -205,25 +214,25 @@ def _build_step_progress_messages(
     if not active_fits:
         for position, entry in enumerate(active):
             remaining = len(active) - position
-            share = max(0, (PAYLOAD_CHARS - size()) // remaining)
+            share = max(0, (payload_chars - size()) // remaining)
             group, record, ref, index = entry
             if (add(group, project(record, ref, index), size() + share)
                     or add_compacted(entry, size() + share, share)):
                 payload["omitted_record_count"] -= 1
 
     historical = candidates[len(active):]
-    historical_budget = min(MAX_VALUE_CHARS, max(0, (PAYLOAD_CHARS - size()) // (4 * max(len(historical), 1))))
+    historical_budget = min(MAX_VALUE_CHARS, max(0, (payload_chars - size()) // (4 * max(len(historical), 1))))
     for entry in historical:
-        if add_compacted(entry, PAYLOAD_CHARS, historical_budget):
+        if add_compacted(entry, payload_chars, historical_budget):
             payload["omitted_record_count"] -= 1
 
     payload["source_observations"] = observations
-    if size() > PAYLOAD_CHARS:
+    if size() > payload_chars:
         payload["source_observations"] = observation_marker
-        available = max(0, PAYLOAD_CHARS - size() + len(json.dumps(
+        available = max(0, payload_chars - size() + len(json.dumps(
             observation_marker, ensure_ascii=True, separators=(",", ":"))))
         payload["source_observations"] = compact_value(observations, available)
-        if size() > PAYLOAD_CHARS:
+        if size() > payload_chars:
             payload["source_observations"] = observation_marker
 
     if not payload["omitted_record_count"]:
@@ -256,12 +265,18 @@ def _build_execution_messages(
                if brain_input.context.clarification is not None else {}),
         }, ensure_ascii=True),
     ))
+    block = historical_block(brain_input)
+    budget = PAYLOAD_CHARS
+    if block:
+        messages.append(BrainMessage(role="human", content=block))
+        # Variable, potentially token-dense data shares a bounded envelope.
+        budget = HISTORY_AND_EVIDENCE_BYTES - len(block.encode("utf-8"))
     if brain_input.coverage_assessment is not None:
         messages.append(BrainMessage(
             role="system", content="Mechanical coverage feedback (runtime data):\n" +
             brain_input.coverage_assessment.model_dump_json(),
         ))
-    messages.extend(_build_step_progress_messages(brain_input=brain_input))
+    messages.extend(_build_step_progress_messages(brain_input=brain_input, payload_chars=budget))
     if brain_input.retry.last_error_code == DUPLICATE_SUCCESSFUL_CALL:
         messages.append(BrainMessage(
             role="system", content="Tool-call rejection (runtime data):\n" + json.dumps({
@@ -289,6 +304,8 @@ def _build_brain_execution_brief(
     }
     if current_step.primary_tool is not None:
         payload["primary_tool"] = current_step.primary_tool
+    if current_step.collection_target is not None:
+        payload["collection_target"] = dict(current_step.collection_target)
     if current_step.completion_requirement is not None:
         payload["completion_requirement"] = current_step.completion_requirement.model_dump(mode="json")
     return "Active step:\n" + json.dumps(payload, ensure_ascii=True)

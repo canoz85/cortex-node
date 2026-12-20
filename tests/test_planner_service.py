@@ -304,6 +304,7 @@ def test_legitimate_workspace_discovery_remains_plannable():
         "step_id": "discover", "title": "List workspace files",
         "description": "List files in the workspace root.",
         "deliverable_kind": "exact_enumeration", "primary_tool": "list_files",
+        "collection_target": {"path": "."},
     }]})
     request = planner_input(context=ExecutionContext(
         user_request="List files in the workspace root", role=WorkerRole.PLANNER,

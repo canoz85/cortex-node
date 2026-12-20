@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
-from core.protocol.models import DeliverableKind, MAX_PLANNER_DIRECT_RESPONSE_CHARS
+from core.protocol.models import DeliverableKind, MAX_PLANNER_DIRECT_RESPONSE_CHARS, TargetValue
 
 
 class PlannerProposalResultType(str, Enum):
@@ -18,23 +18,29 @@ class ProposedStep(BaseModel):
     step_id: str = Field(min_length=1)
     title: str = Field(
         min_length=1,
-        description="Controller-accepted executable step scope. Include a known resolved value here or in description when execution requires it; do not leave it only in the plan objective or Planner-only context.",
+        description="Controller-accepted executable step scope. Include known resolved values here or in description unless supplied by input_refs.",
     )
     description: str = Field(
         min_length=1,
-        description="What this step must accomplish, including any already-known resolved context required by the worker. This becomes Controller-accepted active-step semantics, not tool arguments or a prompt.",
+        description="What the worker must accomplish. Include resolved context except data selected by input_refs.",
     )
 
     primary_tool: str | None = Field(default=None, min_length=1)
+    collection_target: dict[str, TargetValue] | None = Field(
+        default=None, description="For exact enumeration, identify the intended collection using "
+        "only the producer's target_fields. Omit for a producer without target_fields.",
+    )
     deliverable_kind: DeliverableKind = Field(
         description=(
             "Classify the intended step answer: semantic for a derived finding, explanation, "
             "selection or interpretation; exact_enumeration when the collection itself is "
             "the answer and every member must be preserved exactly. Supporting discovery "
-            "collections alone do not make a step exact_enumeration."
+            "collections alone do not make a step exact_enumeration. For exact_enumeration "
+            "primary_tool must identify the intended exact collection producer."
         ),
     )
     dependencies: tuple[str, ...] = ()
+    input_refs: tuple[str, ...] = ()
 
 
 class PlannerProposal(BaseModel):

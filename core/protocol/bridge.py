@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 from langchain_core.messages import HumanMessage
 
 from core.graph_messages import conversational_messages
+from .historical_inputs import brain_context, source_for
 from .enums import ControllerDecisionType, WorkerRole
 from .models import BrainInput, ControllerInput, ControllerDecision, ExecutionContext, ExecutionState
 
@@ -67,12 +68,28 @@ def build_execution_context(
         if isinstance(prior_conversation[index], HumanMessage):
             prior_conversation.pop(index)
             break
-    recent_history = tuple(_message_text(item) for item in prior_conversation[-32:])
+    prior = prior_conversation[-32:]
+    identity = protocol.identity
+    sources = ()
+    if identity.session_id:
+        # Only ApplicationSession messages can be selected. Worker/transport
+        # messages and the current request never acquire a handle here.
+        prior = [item for item in prior
+                 if isinstance(item.content, str)
+                 and (item.id or "").startswith(f"msg_{identity.session_id}_")
+                 and not getattr(item, "tool_calls", ())
+                 and not getattr(item, "invalid_tool_calls", ())]
+        sources = tuple(
+            source_for(identity, item.id, "user" if isinstance(item, HumanMessage) else "assistant",
+                       item.content) for item in prior
+        )
+    recent_history = tuple(_message_text(item) for item in prior)
 
     return ExecutionContext(
         user_request=resolved_user_request,
         retrieval_messages=retrieval_messages,
         recent_history=recent_history,
+        history_sources=sources,
         clarification=protocol.clarification,
         role=role,
     )
@@ -99,7 +116,7 @@ def build_brain_input(state: GraphState) -> BrainInput:
     return BrainInput(
         identity=protocol.identity,
         cursor=protocol.cursor,
-        context=context,
+        context=brain_context(context, protocol),
         active_plan=protocol.active_plan,
         active_step=protocol.active_step,
         last_tool_result=delivered,

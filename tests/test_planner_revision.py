@@ -87,6 +87,32 @@ def test_changing_remaining_deliverable_kind_is_a_material_revision():
     assert accepted.steps[-1].deliverable_kind == "exact_enumeration"
 
 
+@pytest.mark.parametrize("changed_tool,changed_target", [
+    ("list_files", {"path": "tests"}), ("find_files", {"path": "src"}),
+])
+def test_exact_producer_and_target_are_material_and_frozen_after_completion(changed_tool, changed_target):
+    def inventory(step, tool, target):
+        return ExecutionStep.model_validate({
+            **step.model_dump(), "primary_tool": tool, "collection_target": target,
+            "deliverable_kind": "exact_enumeration",
+        })
+
+    done = inventory(DONE, "list_files", {"path": "src"})
+    failed = inventory(FAILED, "list_files", {"path": "src"})
+    base = BASE.model_copy(update={"steps": (done, failed), "available_tools": ("list_files", "find_files")})
+    revise = request(base_plan=base, completed_steps=(done,), interrupted_step=failed,
+                     capabilities=PlanningCapabilities(available_tools=base.available_tools))
+    pending = inventory(failed, changed_tool, changed_target).model_copy(
+        update={"status": StepStatus.PENDING, "attempt": 0})
+    candidate = proposal(pending).model_copy(update={"available_tools": base.available_tools})
+    revised = reconcile_revision(revise, base, candidate)
+    restored = ExecutionPlan.model_validate_json(revised.model_dump_json())
+    assert restored.revision == 4
+    assert restored.steps == (done, pending)
+    with pytest.raises(RevisionRejection, match="completed_step_changed"):
+        reconcile_revision(revise, base, proposal(inventory(done, changed_tool, changed_target), pending))
+
+
 def test_pending_copy_of_completed_step_is_reconciled_not_rerun():
     pending_done = DONE.model_copy(update={"status": StepStatus.PENDING, "attempt": 0})
     accepted = reconcile_revision(request(), BASE, proposal(pending_done, replacement()))

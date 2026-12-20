@@ -4,7 +4,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Iterable, Literal
 
-from core.models import ApplyPatchRequest, CurrentTimeRequest, NexFolioMEventsRequest, ReadFileRequest, SourceListRequest, SourceUrlRequest, WebFetchRequest, RenderedWebFetchRequest
+from pydantic import BaseModel, Field
+
+from core.models import (
+    ApplyPatchRequest, CurrentTimeRequest, ListFilesRequest, NexFolioMEventsRequest,
+    ReadFileRequest, SourceListRequest, SourceUrlRequest, WebFetchRequest, RenderedWebFetchRequest,
+)
 from tools.sql_ops import SqlQueryRequest
 
 
@@ -84,6 +89,20 @@ class ExactCollectionOutput:
             raise ValueError("Exact collection output requires a nonempty field path")
 
 
+class FindFilesTarget(ListFilesRequest):
+    """Collection identity excludes page controls and includes all filters."""
+
+    pattern: str = "*"
+    recursive: bool = True
+
+
+class SearchTextTarget(ListFilesRequest):
+    query: str = Field(min_length=1)
+    file_pattern: str = "*"
+    regex: bool = False
+    recursive: bool = True
+
+
 @dataclass(frozen=True)
 class ToolDefinition:
     name: str
@@ -96,12 +115,24 @@ class ToolDefinition:
     # Maximum independent synchronous native calls; never grants authorization.
     max_batch_calls: int = 1
     exact_collection_outputs: tuple[ExactCollectionOutput, ...] = ()
+    collection_target_schema: type[BaseModel] | None = None
+
+    def collection_target(self, values: dict, *, from_request: bool = False) -> tuple:
+        """Normalize selectors without executing a tool or changing its arguments."""
+        schema = self.collection_target_schema
+        if schema is None:
+            raise ValueError("This producer has no collection selectors")
+        if from_request and self.planning and self.planning.pagination:
+            values = {k: v for k, v in values.items() if k not in ("offset", "limit")}
+        target = schema.model_validate(values, strict=True).model_dump(by_alias=True)
+        return tuple(sorted(target.items()))
 
 
 # One production manifest, including explicit deployment defaults. A new
 # definition is disabled unless its deployment default is deliberately enabled.
 TOOL_DEFINITIONS = (
     ToolDefinition("list_files", "workspace", enabled_by_default=True, max_batch_calls=24,
+        collection_target_schema=ListFilesRequest,
         exact_collection_outputs=(ExactCollectionOutput(("entries",)),), planning=CapabilitySemantics(
         "List immediate workspace children or identify a file", (),
         ("path, entries: immediate child names; is_file",), ("Not recursive; no file content or sizes",),
@@ -286,11 +317,12 @@ TOOL_DEFINITIONS = (
         use_when="Inspect a submitted Comfy job using a known prompt ID and discover its outputs.",
         avoid_when="No job identity exists or the output image itself must be downloaded.")),
     ToolDefinition("get_nexfoliom_events", "general", enabled_by_default=True,
+        collection_target_schema=NexFolioMEventsRequest,
         args_schema=NexFolioMEventsRequest,
         exact_collection_outputs=(ExactCollectionOutput(("data", "rows")),), planning=CapabilitySemantics(
         "Retrieve normalized financial event rows from the local NexFolioM API",
         ("optional positive accountId, from, to filters",),
-        ("data.rows: event rows; data.truncated: API truncation indicator",),
+        ("Event rows and API truncation indicator",),
         ("Read-only local HTTP API request; no financial event type reinterpretation",),
         use_when="Retrieve NexFolioM event rows with optional API-supported filters.",
         avoid_when=(
@@ -311,6 +343,7 @@ TOOL_DEFINITIONS = (
             "institutions, or other database-level relationships."
         ))),
     ToolDefinition("find_files", "workspace", enabled_by_default=True, max_batch_calls=24,
+        collection_target_schema=FindFilesTarget,
         exact_collection_outputs=(ExactCollectionOutput(("files",)),), planning=CapabilitySemantics(
         "Discover workspace paths by basename glob, optionally recursive", (),
         ("files: sorted workspace-relative path collection",),
@@ -319,6 +352,7 @@ TOOL_DEFINITIONS = (
         use_when="Discover workspace files by basename glob, optionally recursively.",
         avoid_when="Selection depends on file content or Git change status.")),
     ToolDefinition("search_text", "workspace", enabled_by_default=True,
+        collection_target_schema=SearchTextTarget,
         exact_collection_outputs=(ExactCollectionOutput(("matches",)),), planning=CapabilitySemantics(
         "Search workspace text and discover matching paths, optionally recursive", ("query: required literal text or regex",),
         ("matches: path, line_number, text snippet",),
@@ -355,6 +389,12 @@ def planning_capability_projection(names: Iterable[str]) -> tuple[dict, ...]:
         if semantics.inputs:
             card["inputs"] = semantics.inputs
         card["mutating"] = definition.mutating
+        if definition.exact_collection_outputs:
+            card["exact_enumeration"] = True
+            if definition.collection_target_schema:
+                card["target_fields"] = tuple(
+                    field.alias or key for key, field in definition.collection_target_schema.model_fields.items()
+                )
         if semantics.pagination:
             card["pagination"] = True
         if semantics.async_kind:

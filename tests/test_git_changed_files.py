@@ -105,7 +105,7 @@ def test_changed_files_bind_through_existing_exact_collection_provenance(tmp_pat
     (tmp_path / "new.txt").write_text("new", encoding="utf-8")
     runtime = SerializedToolRuntimePort(get_git_tools(str(tmp_path)))
     result = runtime.execute(ToolRequest(request_id="changes", tool_name="git_changed_files"))
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = brain_input(deliverable_kind="exact_enumeration", primary_tool="git_changed_files")
     outcome = BrainOutcome(
         outcome=BrainOutcomeKind.STEP_COMPLETED, step_id=context.active_step.step_id,
         completion_evidence=StepCompletionEvidence(
