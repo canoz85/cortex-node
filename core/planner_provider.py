@@ -128,6 +128,8 @@ class LangChainPlannerProvider:
                 response=raw,
                 execution_id=messages[0].execution_id if messages else None,
                 enabled=self.show_raw_llm,
+                history_sources=messages[0].history_sources if messages else (),
+                proposal=exchange.get("parsed", exchange) if isinstance(exchange, dict) else exchange,
                 invocation={
                     "num_predict": MAX_PLANNER_GENERATION_TOKENS,
                     "attempt": messages[0].attempt if messages else None,

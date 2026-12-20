@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from core.planner_contract import PlannerProposal, PlannerProposalResultType
 from core.protocol.enums import PlannerOutcome, PlanningFailureCategory, PlanningOperation, StepStatus
 from core.protocol.models import ExecutionPlan, ExecutionStep, PlanningRequest, PlannerResult
+from core.protocol.historical_inputs import HistoricalInputError
 from core.planner_validation import (
     MAX_PROPOSED_STEPS, PlanValidationError, authorized_plan_tools,
     validate_direct_response_route, validate_execution_plan, validate_proposed_step_count,
@@ -71,6 +72,8 @@ def normalize_planner_proposal(
                 description=step.description.strip(),
                 primary_tool=step.primary_tool.strip() if step.primary_tool is not None else None,
                 deliverable_kind=step.deliverable_kind,
+                collection_target=step.collection_target,
+                input_refs=step.input_refs,
                 status=StepStatus.PENDING,
                 attempt=0,
                 depends_on_step_ids=dependencies[step.step_id.strip()],
@@ -84,6 +87,11 @@ def normalize_planner_proposal(
     except ValidationError as exc:
         return planner_failure(planner_input.request_id, PlanningFailureCategory.INVALID_OUTPUT,
                                f"Planner proposal conversion is invalid ({type(exc).__name__}).", route=route)
-    except PlanValidationError as exc:
-        return planner_failure(planner_input.request_id, PlanningFailureCategory.INVALID_OUTPUT,
-                               f"Planner proposal is invalid: {exc}", route=route)
+    except (PlanValidationError, HistoricalInputError) as exc:
+        failure = planner_failure(planner_input.request_id, PlanningFailureCategory.INVALID_OUTPUT,
+                                  f"Planner proposal is invalid: {exc}", route=route)
+        if isinstance(exc, HistoricalInputError):
+            return failure.model_copy(update={
+                "input_step_ids": tuple(step.step_id for step in plan.steps if step.input_refs),
+            })
+        return failure

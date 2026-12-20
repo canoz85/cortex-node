@@ -15,7 +15,12 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue as DomainJsonValue,
+    StrictBool,
+    StrictInt,
+    StrictStr,
     computed_field,
+    field_serializer,
+    field_validator,
     model_validator,
 )
 
@@ -45,6 +50,7 @@ MessageList = tuple[str, ...]
 ConstraintList = tuple[str, ...]
 MAX_PLANNER_DIRECT_RESPONSE_CHARS = 4000
 DeliverableKind = Literal["semantic", "exact_enumeration"]
+TargetValue = StrictStr | StrictInt | StrictBool | None
 
 class ImmutableProtocolModel(BaseModel):
     """Base class for frozen, serialization-friendly protocol model contracts.
@@ -68,6 +74,7 @@ class ExecutionIdentity(ImmutableProtocolModel):
     execution_id: str = Field(min_length=1)
     protocol_version: str = Field(min_length=1)
     correlation_id: str | None = None
+    session_id: str | None = None
 
 
 class RetryMetadata(ImmutableProtocolModel):
@@ -161,11 +168,24 @@ class ExecutionStep(ImmutableProtocolModel):
     primary_tool: str | None = None
     # Older runtime/checkpoint steps retain semantic completion behavior.
     deliverable_kind: DeliverableKind = "semantic"
+    # Keep accepted selectors immutable, including across checkpoints.
+    collection_target: tuple[tuple[str, TargetValue], ...] | None = None
+    input_refs: tuple[str, ...] = ()
+    input_binding_id: str | None = None
     completion_requirement: CoverageRequirement | None = None
 
     status: StepStatus = StepStatus.PENDING
     attempt: int = Field(default=0, ge=0)
     depends_on_step_ids: StepIdList = Field(default_factory=tuple)
+
+    @field_validator("collection_target", mode="before")
+    @classmethod
+    def freeze_target(cls, value):
+        return tuple(sorted(value.items())) if isinstance(value, dict) else value
+
+    @field_serializer("collection_target")
+    def serialize_target(self, value):
+        return dict(value) if value is not None else None
 
 ExecutionStepList = tuple[ExecutionStep, ...]
 
@@ -767,7 +787,7 @@ class PlanningFeedback(ImmutableProtocolModel):
     """Controller-owned structural defect data for one planning episode."""
 
     source: Literal["structural_validation"] = "structural_validation"
-    code: Literal["invalid_output"] = "invalid_output"
+    code: Literal["invalid_output", "historical_input"] = "invalid_output"
     message: str = Field(min_length=1, max_length=240)
 
 
@@ -787,6 +807,8 @@ class PlanningRequest(ImmutableProtocolModel):
     context: ExecutionContext
     capabilities: PlanningCapabilities
     feedback: PlanningFeedback | None = None
+    # Controller-only correction guard. Untrusted step labels stay out of feedback.
+    input_step_ids: StepIdList = ()
     sequence: int = Field(ge=1)
     created_at_utc: datetime
     base_plan: ExecutionPlan | None = None
@@ -841,6 +863,7 @@ class PlannerResult(ImmutableProtocolModel):
     message: str = ""
     direct_response_content: str | None = Field(default=None, min_length=1, max_length=MAX_PLANNER_DIRECT_RESPONSE_CHARS)
     failure_category: PlanningFailureCategory | None = None
+    input_step_ids: StepIdList = ()
 
     @model_validator(mode="after")
     def validate_outcome_payload(self):
@@ -1079,6 +1102,16 @@ class PlannerMemoryContext(ImmutableProtocolModel):
     open_questions: tuple[PlannerMemoryQuestion, ...] = ()
 
 
+class HistoricalSource(ImmutableProtocolModel):
+    """Runtime identity of one retained message in recent_history."""
+
+    ref: str
+    message_id: str
+    role: Literal["user", "assistant"]
+    byte_length: int
+    sha256: str
+
+
 class ExecutionContext(ImmutableProtocolModel):
     """Role-scoped context assembled for worker execution.
 
@@ -1091,6 +1124,7 @@ class ExecutionContext(ImmutableProtocolModel):
     user_request: str = Field(min_length=1)
     retrieval_messages: MessageList = Field(default_factory=tuple)
     recent_history: MessageList = Field(default_factory=tuple)
+    history_sources: tuple[HistoricalSource, ...] = ()
     clarification_question: str | None = None
     clarification: str | None = None
     role: WorkerRole = WorkerRole.BRAIN

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Literal
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
@@ -38,6 +40,7 @@ class ApplicationSession:
     last_enrichment_status: Literal[
         "not_run", "disabled", "accepted", "no_op", "failed_safe",
     ] = "not_run"
+    session_id: str = field(default_factory=lambda: uuid4().hex, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.conversation_memory, ConversationMemory):
@@ -56,9 +59,18 @@ class ApplicationSession:
             "not_run", "disabled", "accepted", "no_op", "failed_safe",
         }:
             raise ValueError("invalid memory enrichment status")
-        object.__setattr__(
-            self, "recent_conversation", bounded_recent_conversation(self.recent_conversation),
-        )
+        if not re.fullmatch(r"[0-9a-f]{32}", self.session_id):
+            raise ValueError("invalid session identity")
+        recent = bounded_recent_conversation(self.recent_conversation)
+        # Assign once at ingestion, before graph message reducers can assign IDs.
+        seen = set()
+        for message in recent:
+            if message.id is None:
+                message.id = f"msg_{self.session_id}_{uuid4().hex}"
+            if not message.id.startswith(f"msg_{self.session_id}_") or message.id in seen:
+                raise ValueError("foreign or duplicate conversation identity")
+            seen.add(message.id)
+        object.__setattr__(self, "recent_conversation", recent)
 
 
 def bounded_recent_conversation(
@@ -71,8 +83,11 @@ def bounded_recent_conversation(
     """
     turns: list[list[BaseMessage]] = []
     for message in messages:
+        identifier = getattr(message, "id", None)
+        if not re.fullmatch(r"msg_[0-9a-f]{32}_[0-9a-f]{32}", identifier or ""):
+            identifier = None
         if isinstance(message, HumanMessage) and isinstance(message.content, str):
-            turns.append([HumanMessage(content=message.content)])
+            turns.append([HumanMessage(content=message.content, id=identifier)])
         elif (
             isinstance(message, AIMessage)
             and isinstance(message.content, str)
@@ -84,6 +99,7 @@ def bounded_recent_conversation(
             and len(turns[-1]) == 1
         ):
             turns[-1].append(AIMessage(
+                id=identifier,
                 content=message.content,
                 additional_kwargs={
                     CONVERSATION_PROVENANCE_KEY: ACCEPTED_FINALIZER_PROVENANCE,

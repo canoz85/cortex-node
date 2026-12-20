@@ -167,8 +167,9 @@ def test_checkpointed_clarification_resumes_same_authorization_without_duplicate
     context = json.loads(resumed[-2].content.split('\n', 1)[1])['context']
     assert context['clarification_question'] == 'What is your name?'
     assert context['clarification'] == 'Can'
-    assert context['recent_history'] == list(original.context.recent_history)
-    assert len(context['recent_history']) == len(set(context['recent_history']))
+    rows = context['recent_history']
+    assert [row['content'] for row in rows] == list(original.context.recent_history)
+    assert len(rows) == len({row['ref'] for row in rows})
 
 
 def test_runtime_checkpoint_preserves_authorization_with_scripted_provider():

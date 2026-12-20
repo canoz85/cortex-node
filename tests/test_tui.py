@@ -390,10 +390,12 @@ def test_accepted_plan_is_visible_before_slow_brain_and_first_tool(verbose):
     from core.state import AgentState
 
     output = RecordingOutput()
+    output.get_size = lambda: Size(24, 40)
     started, release = threading.Event(), threading.Event()
     seen = []
     plan = ExecutionPlan(plan_id="clock", available_tools=("current_time",), steps=(
-        ExecutionStep(step_id="s1", title="Check the clock", description="Report current time",
+        ExecutionStep(step_id="s1", title="Check the clock",
+                      description="Report current time including the local time zone and UTC offset.",
                       primary_tool="current_time"),
     ))
 
@@ -437,7 +439,11 @@ def test_accepted_plan_is_visible_before_slow_brain_and_first_tool(verbose):
             shell.editor.text = "What time is it?"
             assert shell.submit()
             await until(started.is_set)
-            assert "1. Check the clock" in seen[0][1]
+            assert (
+                "  1. Check the clock  (current_time)\n"
+                "     Report current time including the\n"
+                "     local time zone and UTC offset."
+            ) in seen[0][1]
             assert status_text(shell).startswith("Brain")
             pipe.send_text("next draft")
             await until(lambda: shell.editor.text == "next draft")
@@ -448,6 +454,7 @@ def test_accepted_plan_is_visible_before_slow_brain_and_first_tool(verbose):
             assert [name for name, _ in seen] == ["brain", "tool"], output.text
             assert "1. Check the clock" in seen[1][1]
             assert output.text.count("Check the clock") == 1
+            assert output.text.count("Report current time") == 1
             assert output.text.count("Plan ready") == int(verbose)
             assert ("Tool requested: current_time" in output.text) == verbose
             assert "Clock read" in output.text

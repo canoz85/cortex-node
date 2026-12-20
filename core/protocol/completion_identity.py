@@ -12,6 +12,7 @@ def requirement_scope(identity, plan, step):
     return fingerprint({
         "execution": identity.execution_id, "plan": plan.plan_id,
         "revision": plan.revision, "step": step.step_id,
+        **({"input_refs": step.input_refs} if step.input_refs else {}),
         "requirement": step.completion_requirement.model_dump(mode="json"),
     })
 
@@ -21,7 +22,9 @@ def evidence_identity(records):
 
 
 def plan_validation_identity(plan):
-    return fingerprint(plan.model_dump(mode="json"))
+    # Typed ports can submit refs before Controller derives their binding. The
+    # receipt covers the selection itself and all plan/step scope fields.
+    return fingerprint(plan.model_dump(mode="json", exclude={"steps": {"__all__": {"input_binding_id"}}}))
 
 
 def eligible_records(identity, plan, records):

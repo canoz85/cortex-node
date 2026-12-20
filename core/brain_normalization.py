@@ -63,6 +63,8 @@ def _tool_request(
 
     identity = {
         "execution": brain_input.identity.execution_id,
+        **({"input_binding_id": brain_input.active_step.input_binding_id}
+           if brain_input.active_step and brain_input.active_step.input_binding_id else {}),
         "cursor": brain_input.cursor.model_dump(mode="json"),
         "history_length": len(brain_input.tool_execution_history),
         "retry": brain_input.retry.retry_count,

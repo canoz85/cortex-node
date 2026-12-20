@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import textwrap
+
 from langchain_core.messages import BaseMessage
 
 from core.graph_messages import normalize_message_content
@@ -39,15 +41,23 @@ def format_planner_plan(planner_result) -> str:
     return planner_result.message
 
 
-def format_accepted_plan(plan) -> str:
-    """Return a compact Controller-accepted plan for default rendering."""
+def format_accepted_plan(plan, *, width: int = 80) -> str:
+    """Render accepted steps with descriptions aligned under their titles."""
     if plan is None:
         return ""
 
     lines: list[str] = []
     for index, step in enumerate(plan.steps, start=1):
+        prefix = f"  {index}. "
         tool = f"  ({step.primary_tool})" if step.primary_tool else ""
-        lines.append(f"  {index}. {step.title}{tool}")
+        lines.append(strip_ansi(f"{prefix}{step.title}{tool}"))
+        description = strip_ansi(step.description).strip()
+        if description:
+            wrapped = "\n".join(
+                textwrap.fill(line, width=max(1, width - len(prefix)))
+                for line in description.splitlines()
+            )
+            lines.append(paint(textwrap.indent(wrapped, " " * len(prefix)), "muted"))
     return "\n".join(lines)
 
 

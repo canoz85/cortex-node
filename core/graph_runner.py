@@ -8,7 +8,7 @@ from typing import Any, Literal
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from core.application_session import bounded_recent_conversation
+from core.application_session import ApplicationSession, bounded_recent_conversation
 from core.graph_constants import MAX_REASONING_STEPS
 from core.logging.console import paint
 from core.graph_messages import (
@@ -123,14 +123,26 @@ def run_prompt(
     live_status: LiveStatus | None = None,
     pending_clarification: PendingClarification | None = None,
     clarification_sink: list[PendingClarification] | None = None,
+    session_id: str | None = None,
 ) -> tuple[list, str]:
-    prior_messages = list(bounded_recent_conversation(conversational_messages(history or [])))
     if pending_clarification is not None:
         if run_id is not None and run_id != pending_clarification.run_id:
             raise ValueError("clarification resume run_id does not match paused execution")
         run_id = pending_clarification.run_id
+        owner = pending_clarification.execution_state.protocol_visible.identity.session_id
+        if owner and session_id and session_id != owner:
+            raise ValueError("clarification belongs to a different session")
+        session_id = owner or session_id
     else:
         run_id = run_id or uuid.uuid4().hex[:12]
+    # Standalone callers may supply anonymous history without a persistent session.
+    prior = conversational_messages(history or [])
+    if not session_id:
+        session_id = uuid.uuid4().hex
+        prior = [message.model_copy(update={"id": None}) for message in prior]
+    prior_messages = ApplicationSession(
+        session_id=session_id, recent_conversation=tuple(prior),
+    ).recent_conversation
     started_at = perf_counter()
     owns_live_status = live_status is None
     live_status = live_status or LiveStatus()
@@ -161,7 +173,7 @@ def run_prompt(
     execution_state = (
         pending_clarification.execution_state
         if pending_clarification is not None
-        else CortexController.start_execution(run_id, async_job_policy)
+        else CortexController.start_execution(run_id, async_job_policy, session_id=session_id)
     )
     initial_state["execution_state"] = execution_state
 

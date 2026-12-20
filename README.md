@@ -205,6 +205,11 @@ python main.py --prompt "Create hello.py in the workspace and run it"
 
 Optional config is still supported through the CLI and environment variables. See `main.py` and the project config handling for the current defaults.
 
+Historical Planner and Brain exchanges hide message bodies by default. The raw
+log retains reference IDs, roles, byte counts and Controller outcomes. For a
+private local replay, see [historical diagnostics](docs/implementation/historical-diagnostics.md)
+before using `--raw-llm-history`. This can record entire datasets and replies.
+
 Observe-only GPU telemetry is enabled by default for the local CLI. It records
 VRAM, GPU utilization, visible GPU processes, and operation duration around
 Planner, Brain, tool execution, summary, and async-provider polling boundaries.

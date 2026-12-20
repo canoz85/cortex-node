@@ -21,18 +21,21 @@ answer. Clarification can resolve ambiguous intent. A revision cannot expand
 the accepted plan's tool set.
 
 Planner resolves supplied values, inferable relationships, constraints and missing
-information before assessing feasibility. It carries the resolved inputs and
-completion conditions into the responsible step. A single outcome generally
+information before assessing feasibility. It carries resolved values and
+completion conditions into the responsible step. For retained messages, it
+selects opaque `input_refs` on that step without copying the payload.
+Both catalogs use the same [historical input contract](execution-input-continuity.md).
+A single outcome generally
 needs one step, even when it requires several observations or calculations.
 Ask only for essential input that inference and authorized discovery cannot resolve.
 A missing authorized execution method is a feasibility failure.
 
-Planner sees registry purposes, inputs, outputs, limits, effects, pagination and
-async behavior. Brain retains selection guidance and executable argument schemas.
-The optional `primary_tool` hint must be authorized when supplied. Omitting it
-leaves the same nonempty, route-filtered tool ceiling. Brain selects tools and
-proposes completion or replanning from evidence. Controller owns dispatch, retries
-and acceptance. Changing only a hint cannot justify a revision.
+Planner sees registry purposes, inputs, outputs, limits, effects, pagination,
+async behavior and exact collection capability. Brain retains selection guidance
+and executable argument schemas. On semantic steps `primary_tool` is an optional
+authorized hint. Changing only that hint cannot justify a revision. On exact steps
+it identifies the required answer producer. Neither use changes the route-filtered
+tool ceiling. Controller owns dispatch, retries and acceptance.
 
 Capability cards describe what a tool may establish; they do not observe current
 repository, file, Git or other runtime state. A question about the declared
@@ -54,7 +57,7 @@ this validation rule; it consumes the existing classified route.
 | `planner_route` | Planner proposes, Controller preserves | Pause and retry retain an observed route. A failed schema parse may leave the mode unknown. |
 | `capabilities` | Controller | The proposed mode may narrow the capabilities shown to Planner. A recreated Controller cannot broaden a paused execution's saved ceiling. Accepted plan tools constrain execution. |
 | `execution_id` / `run_id` | Protocol execution identity / runtime thread ID | `run_id` is the logging and checkpoint projection of the same identity. Pause handle derives it rather than storing another value. |
-| `recent_history` | Application's bounded trusted conversation | One data-only input slice helps resolve conversational references. Controller snapshots it for planning. It excludes the current human request and worker/tool chatter. |
+| `recent_history` and `history_sources` | Application's bounded conversation | Planner receives each eligible message once as ref, role and content. Legacy strings have no selectable identity. The current request and worker/tool chatter are excluded. |
 | Conversation messages | Application session | Graph messages are a transport projection. Checkpoint reentry replaces this projection rather than appending recreated history. |
 | Planner memory | Application memory projected by Controller | Bounded background memory is included in the authorized planning snapshot. It is not injected by the graph after authorization, and never enters Brain/Finalizer context as Planner memory. |
 | `AgentState` | Graph transport | Holds observations, messages and the authoritative execution reference. It has no independent plan, lifecycle counter, clarification marker or legacy Planner-domain metadata. |
@@ -108,13 +111,31 @@ validation, forbidden extras, json_schema output and ProposedStep semantics rema
 The provider does not reparse raw output after structured parsing fails.
 
 Each proposed step requires `deliverable_kind: "semantic" | "exact_enumeration"`.
-Planner classifies the intended step answer, independently of the chosen tool.
-Listing workspace-root files (including grouping by file type) is an exact
-enumeration; finding the Snake UI implementation is a semantic finding even
-when discovery yields many candidate paths. No scope, grouping, presentation,
-membership, label or runtime locator fields are added to the Planner contract.
-Normalization preserves this field in ExecutionStep, and revision reconciliation
-treats it as part of the accepted step definition.
+Planner classifies the intended answer. Listing the workspace root, including
+grouping by file type, is exact. Finding the Snake UI implementation, analyzing
+commit history and computing a table of exhaustive comparisons are semantic.
+Supporting discovery can supply evidence for any of these tasks.
+
+For an exact step, both catalog formats expose the `exact_enumeration` flag on
+eligible producers. Planner must designate one of them in `primary_tool`. Registry
+output paths stay internal. If the card has `target_fields`, Planner must specify
+`collection_target` using only those selectors. For example, a directory listing
+can declare `"primary_tool":"list_files","collection_target":{"path":"src"}`.
+An empty object explicitly requests all defaults where supported. A search still
+requires its query. Pagination controls are excluded. The target constrains
+completion and never dispatches a tool.
+
+For capabilities without selector metadata, omit `collection_target` and reserve
+the producer for one request in this step. This allows Brain to construct a SQL
+query from runtime evidence. Use a separate step if a second query is needed
+for discovery. Multiple requests to such a producer make ownership ambiguous.
+
+Normalization and Controller validate the same contract. An incompatible producer
+or missing target returns structural feedback through the existing bounded Planner
+retry. Only an explicit corrected proposal can change the deliverable kind.
+The accepted step freezes effective selectors, including defaults. Producer and
+target changes are material revisions for unfinished exact steps. Completed steps
+keep their accepted definitions.
 
 ## Removed paths
 

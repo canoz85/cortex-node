@@ -15,6 +15,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
 
+from core.planner_feedback import planner_retry_feedback
 from core.protocol.enums import BrainOutcome, ControllerDecisionType, PlannerOutcome
 from core.protocol.models import (
     ControllerDecision,
@@ -77,6 +78,7 @@ class NodeUpdate:
     planner_result: PlannerResult | None = None
     planner_failure_retryable: bool = False
     planner_retry_detail: str = ""
+    clarification_prompt: str = ""
     accepted_plan: ExecutionPlan | None = None
     brain_result: BrainResult | None = None
     accepted_completion_message: str = ""
@@ -165,7 +167,10 @@ def extract_node_update(
     controller_events: list[str] = []
     planner_failure_retryable = False
     planner_retry_detail = ""
+    clarification_prompt = ""
     if isinstance(controller_decision, ControllerDecision):
+        if controller_decision.planning_clarification is not None:
+            clarification_prompt = controller_decision.planning_clarification.prompt
         planning_request = controller_decision.planning_request
         if (
             isinstance(planner_result, PlannerResult)
@@ -205,6 +210,15 @@ def extract_node_update(
             controller_events.append("Execution completed")
 
     has_summary_update = "rolling_summary" in value
+    if isinstance(planner_result, PlannerResult):
+        # Wait for the Controller's pause marker. The Planner result may arrive
+        # one graph update earlier, even when Controller supplies the question.
+        if planner_result.outcome == PlannerOutcome.CLARIFICATION_REQUIRED:
+            planner_result = None
+        elif planner_result.outcome == PlannerOutcome.FAILED and not planner_failure_retryable:
+            feedback = planner_retry_feedback(planner_result)
+            if feedback and feedback.code == "historical_input":
+                planner_result = None
     active_step = getattr(
         getattr(execution_state, "protocol_visible", None), "active_step", None
     )
@@ -216,6 +230,7 @@ def extract_node_update(
         planner_result=planner_result,
         planner_failure_retryable=planner_failure_retryable,
         planner_retry_detail=planner_retry_detail,
+        clarification_prompt=clarification_prompt,
         accepted_plan=accepted_plan,
         brain_result=brain_result,
         accepted_completion_message=accepted_completion_message,

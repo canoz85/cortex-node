@@ -122,7 +122,8 @@ def test_deliverable_schema_is_required_minimal_and_semantic():
     assert step["properties"]["deliverable_kind"]["enum"] == ["semantic", "exact_enumeration"]
     assert "deliverable_kind" in step["required"]
     assert set(step["properties"]) == {
-        "step_id", "title", "description", "primary_tool", "deliverable_kind", "dependencies",
+        "step_id", "title", "description", "primary_tool", "deliverable_kind", "dependencies", "collection_target",
+        "input_refs",
     }
     assert "Find the Snake UI implementation" in PLANNER_SYSTEM_PROMPT
     assert "Supporting discovery candidates are evidence" in PLANNER_SYSTEM_PROMPT

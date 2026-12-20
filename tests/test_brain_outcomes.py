@@ -27,9 +27,14 @@ from core.protocol.models import (
 )
 
 
-def brain_input(*, direct=False, final=False, retry_count=0, max_retries=1, deliverable_kind="semantic"):
+def brain_input(*, direct=False, final=False, retry_count=0, max_retries=1, deliverable_kind="semantic",
+                primary_tool=None, collection_target=None):
+    tools = ("read_file", "write_file", "list_files")
+    if primary_tool and primary_tool not in tools:
+        tools += (primary_tool,)
     step = ExecutionStep(step_id="s1", title="Read every file", status=StepStatus.ACTIVE,
-                         deliverable_kind=deliverable_kind)
+                         deliverable_kind=deliverable_kind, primary_tool=primary_tool,
+                         collection_target=collection_target)
     return BrainInput(
         identity=ExecutionIdentity(execution_id="brain-outcome-test", protocol_version="1.0"),
         cursor=ExecutionCursor(
@@ -39,7 +44,7 @@ def brain_input(*, direct=False, final=False, retry_count=0, max_retries=1, deli
         context=ExecutionContext(user_request="Read all files and report"),
         active_plan=None if direct else ExecutionPlan(
             plan_id="p1", steps=(step,),
-            available_tools=("read_file", "write_file", "list_files"),
+            available_tools=tools,
         ),
         active_step=None if direct or final else step,
         direct_response=direct,
@@ -66,7 +71,7 @@ def test_exact_collection_is_resolved_from_declared_tool_metadata(monkeypatch):
     monkeypatch.setattr(registry, "TOOL_DEFINITIONS", (*registry.TOOL_DEFINITIONS,
         registry.ToolDefinition("catalog_items", "general", exact_collection_outputs=(
             registry.ExactCollectionOutput(("entries",)),))))
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = brain_input(deliverable_kind="exact_enumeration", primary_tool="catalog_items")
     outcome = BrainOutcome(
         outcome=Kind.STEP_COMPLETED, step_id=context.active_step.step_id,
         completion_evidence=StepCompletionEvidence(

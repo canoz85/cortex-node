@@ -41,7 +41,14 @@ def proposal(kind="exact_enumeration", description="List the files in the worksp
     return {"result": "PLAN_PROPOSED", "objective": description, "message": "", "steps": [{
         "step_id": "s1", "title": description, "description": description,
         "primary_tool": tool, "deliverable_kind": kind, "dependencies": [],
+        **({"collection_target": {"path": "."}} if kind == "exact_enumeration" and tool == "list_files" else {}),
     }]}
+
+
+def exact_input(tool="list_files", target=None):
+    if tool == "list_files" and target is None:
+        target = {"path": "."}
+    return brain_input(deliverable_kind="exact_enumeration", primary_tool=tool, collection_target=target)
 
 
 @pytest.mark.parametrize("kind", ["semantic", "exact_enumeration"])
@@ -80,6 +87,9 @@ def test_registry_declares_only_trusted_output_locations_and_hides_mechanics_fro
     assert ToolDefinition("future", "workspace").exact_collection_outputs == ()
     assert get_tool_definition("read_file").exact_collection_outputs == ()
     cards = planning_capability_projection(expected)
+    assert all(card["exact_enumeration"] for card in cards)
+    assert all("exact_enumeration" not in card for card in planning_capability_projection(
+        ("compute_python", "read_file", "git_log")))
     assert all("exact_collection_outputs" not in card and "data_path" not in card for card in cards)
 
 
@@ -89,10 +99,11 @@ def test_registry_rejects_invalid_trusted_paths(path):
         ExactCollectionOutput(path)
 
 
-def record(context, name="list_files", data=None, request_id="list", **result_fields):
+def record(context, name="list_files", data=None, request_id="list", *, arguments=None, **result_fields):
     return ToolExecutionRecord(
         execution_id=context.identity.execution_id, plan_id=context.active_plan.plan_id,
         plan_revision=context.active_plan.revision, step_id=context.active_step.step_id, tool_name=name,
+        arguments=arguments or {},
         result=ToolResult(request_id=request_id, success=result_fields.pop("success", True),
                           message="Evidence captured", data=data, **result_fields),
     )
@@ -133,7 +144,7 @@ def test_source_list_only_binds_complete_inventory(tmp_path, monkeypatch, case):
         raw_content=listing_tool(store, tmp_path).invoke({}),
         request=ToolRequest(request_id="inventory", tool_name="source_list", arguments={}),
     )
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input("source_list")
     evidence = record(context, "source_list").model_copy(update={"result": result})
     decision = complete(context, [evidence])
     if case in {"corrupt", "bounded"}:
@@ -146,7 +157,7 @@ def test_source_list_only_binds_complete_inventory(tmp_path, monkeypatch, case):
 
 
 def test_complete_normalized_sql_rows_bind_as_exact_collection():
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input("sql_query")
     rows = [{"name": "AHE", "account_count": 1}, {"name": "YKB", "account_count": 1}]
     source = normalized_sql_record(context, rows=rows, truncated=False)
     assert source.result.data == {"rows": rows, "truncated": False}
@@ -160,7 +171,7 @@ def test_complete_normalized_sql_rows_bind_as_exact_collection():
 
 
 def test_nested_data_truncated_controls_integrity_and_exact_collection_eligibility():
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input("sql_query")
     truncated = normalized_sql_record(context, rows=[{"name": "AHE"}], truncated=True)
     complete_result = normalized_sql_record(context, rows=[{"name": "AHE"}], truncated=False)
 
@@ -176,7 +187,7 @@ def test_undeclared_sql_like_list_output_is_not_trusted(monkeypatch):
 
     undeclared = ToolDefinition("future_rows", "general")
     monkeypatch.setattr(registry, "TOOL_DEFINITIONS", (*registry.TOOL_DEFINITIONS, undeclared))
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     source = record(context, "future_rows", {"rows": [{"name": "AHE"}], "truncated": False})
 
     decision = complete(context, [source])
@@ -202,7 +213,7 @@ def rendered(context, decision, *, provider=False):
 @pytest.mark.parametrize("provider", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_exact_members_order_case_unicode_and_duplicate_occurrences_survive(provider, grouped):
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     request = "List the files in the workspace root" + (" and group them by file type." if grouped else ".")
     context = context.model_copy(update={"context": ExecutionContext(user_request=request)})
     members = ["Z.py", "image.PNG", "README", "Z.py", "résumé.txt", "a.py"]
@@ -226,9 +237,10 @@ def test_exact_members_order_case_unicode_and_duplicate_occurrences_survive(prov
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("same_members", [False, True])
 def test_ambiguous_collections_fail_closed_even_if_their_members_match(reverse, same_members):
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     records = [record(context, data={"entries": ["a.py"]}),
-               record(context, "find_files", {"files": ["a.py" if same_members else "b.py"]}, "find")]
+               record(context, "list_files", {"entries": ["a.py" if same_members else "b.py"]},
+                      "also-root", arguments={"path": "."})]
     decision = complete(context, reversed(records) if reverse else records)
     assert decision.terminal and decision.execution_status == ExecutionStatus.FAILED
     assert decision.reason == "exact_collection_unresolved"
@@ -238,7 +250,7 @@ def test_ambiguous_collections_fail_closed_even_if_their_members_match(reverse, 
 
 
 def test_one_trusted_collection_among_supporting_arrays_and_foreign_records_binds():
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input("find_files", {})
     source = record(context, "find_files", {"files": ["src/a.py", "src/a.py"]}, "find")
     foreign = [source.model_copy(update=scope) for scope in (
         {"execution_id": "foreign"}, {"plan_id": "foreign"}, {"plan_revision": 2},
@@ -258,7 +270,7 @@ def test_one_trusted_collection_among_supporting_arrays_and_foreign_records_bind
 
 
 def test_full_step_history_can_bind_a_collection_outside_brain_evidence_window():
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     source = record(context, data={"entries": ["first.py"]})
     records = [source, *(record(context, "read_file", {"entries": ["support"]}, f"read-{i}")
                          for i in range(MAX_CURRENT_ATTEMPT_RECORDS + 1))]
@@ -271,19 +283,21 @@ def test_full_step_history_can_bind_a_collection_outside_brain_evidence_window()
 @pytest.mark.parametrize("data,fields", [
     ({"entries": "scalar"}, {}), ({"other": ["arbitrary"]}, {}), (None, {}),
     ({"entries": ["partial"]}, {"integrity": ContentIntegrity(is_truncated=True)}),
+    ({"entries": ["partial"]}, {"integrity": ContentIntegrity(stdout_truncated=True)}),
     ({"entries": ["partial"]}, {"pagination": PaginationMetadata(has_more=True, total_items=2, returned_items=1)}),
     ({"entries": ["last-page"]}, {"pagination": PaginationMetadata(offset=1, total_items=2, returned_items=1)}),
     ({"entries": ["inconsistent"]}, {"pagination": PaginationMetadata(total_items=2, returned_items=1)}),
+    ({"entries": ["missing one"]}, {"pagination": PaginationMetadata(total_items=2, returned_items=2)}),
 ])
 def test_missing_invalid_or_partial_collections_are_unresolved(data, fields):
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     decision = complete(context, [record(context, data=data, **fields)])
     assert decision.reason == "exact_collection_unresolved" and decision.terminal
     assert decision.completion_evidence is None and "found 0" in decision.failure_reason
 
 
 def test_empty_collection_binds_and_artifact_siblings_cannot_supply_missing_data():
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input()
     artifact = ArtifactRecord(artifact_id="a", path="decoy.txt", action="created", step_id="s1")
     source = record(context, data={"entries": []}).model_copy(update={"artifacts": (artifact,)})
     decision = complete(context, [source])
@@ -291,6 +305,147 @@ def test_empty_collection_binds_and_artifact_siblings_cannot_supply_missing_data
     assert rendered(context, decision) == "Results:\n- (none)"
     source = source.model_copy(update={"result": source.result.model_copy(update={"data": None})})
     assert complete(context, [source]).reason == "exact_collection_unresolved"
+
+
+@pytest.mark.parametrize("with_listing", [False, True])
+def test_legacy_compute_enumeration_cannot_adopt_incidental_collection(with_listing):
+    context = exact_input("compute_python")
+    records = [record(context, "compute_python", {"stdout": "[1,2]"}, "calc")]
+    if with_listing:
+        records.append(record(context, data={"entries": ["unrelated"]}))
+    decision = complete(context, records)
+    assert decision.reason == "exact_collection_unresolved"
+    assert decision.completion_evidence is None
+
+
+def test_incompatible_checkpoint_and_final_answer_cannot_bypass_binding():
+    unscoped = brain_input(deliverable_kind="exact_enumeration", primary_tool="list_files")
+    assert complete(unscoped, [record(unscoped, data={"entries": ["x"]})]).reason == "exact_collection_unresolved"
+    context = exact_input()
+    final = BrainOutcome(outcome=BrainOutcomeKind.FINAL_ANSWER_READY, message="All done")
+    rejected = CortexController(24).decide(controller_input(context, final))
+    assert rejected.reason == "exact_collection_unresolved"
+    assert rejected.completed_step_id is rejected.completion_evidence is None
+
+
+def test_nested_collection_matches_alias_filters_and_authorized_target_only():
+    tool = "get_nexfoliom_events"
+    filters = {"accountId": 1, "from": "2026-01-01"}
+    context = exact_input(tool, filters)
+    wanted = record(context, tool, {"data": {"rows": []}}, "one", arguments=filters)
+    other = record(context, tool, {"data": {"rows": ["wrong"]}}, "two",
+                   arguments={**filters, "accountId": 2})
+    decision = complete(context, [other, wanted])
+    assert decision.completion_evidence.exact_collection.items == ()
+    assert decision.completion_evidence.exact_collection.source_request_id == "one"
+    revoked = context.active_plan.model_copy(update={"available_tools": ("read_file",)})
+    assert complete(context.model_copy(update={"active_plan": revoked}), [wanted]).reason == "exact_collection_unresolved"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("members", [[], ["correct"]])
+def test_only_the_intended_directory_binds_across_checkpoint(reverse, members):
+    context = exact_input("list_files", {"path": "src"})
+    wanted = record(context, data={"entries": members}, request_id="wanted", arguments={"path": "src"})
+    other = record(context, data={"entries": ["decoy"]}, request_id="other", arguments={"path": "."})
+    discovery = record(context, "find_files", {"files": ["other"]}, "support")
+    records = (other, discovery, wanted) if reverse else (wanted, discovery, other)
+    context = context.model_copy(update={"tool_execution_history": records})
+    restored = type(context).model_validate_json(context.model_dump_json())
+    decision = complete(restored, restored.tool_execution_history)
+    binding = decision.completion_evidence
+    assert binding.exact_collection.items == tuple(members)
+    assert binding.exact_collection.source_request_id == "wanted"
+    assert binding.exact_collection.source_record_index == records.index(wanted)
+    assert binding.evidence_id == evidence_identity(records)
+    assert complete(restored, [other, discovery]).reason == "exact_collection_unresolved"
+    partial = wanted.model_copy(update={"result": wanted.result.model_copy(
+        update={"integrity": ContentIntegrity(is_truncated=True)})})
+    assert complete(restored, [partial, other]).reason == "exact_collection_unresolved"
+    duplicate_id = other.model_copy(update={"result": other.result.model_copy(update={"request_id": "wanted"})})
+    assert complete(restored, [wanted, duplicate_id]).reason == "exact_collection_unresolved"
+
+
+def test_same_producer_filter_defaults_and_scope_are_material():
+    context = exact_input("find_files", {"pattern": "*.py"})
+    wrong = record(context, "find_files", {"files": ["decoy"]}, "shallow",
+                   arguments={"pattern": "*.py", "recursive": False})
+    actual = record(context, "find_files", {"files": ["src/a.py"]}, "recursive",
+                    arguments={"pattern": "*.py", "path": ".", "recursive": True, "offset": 0, "limit": 20})
+    assert complete(context, [wrong]).reason == "exact_collection_unresolved"
+    assert complete(context, [wrong, actual]).completion_evidence.exact_collection.source_request_id == "recursive"
+    old = actual.model_copy(update={"plan_revision": 0})
+    assert complete(context, [wrong, old]).reason == "exact_collection_unresolved"
+    later = actual.model_copy(update={"arguments": {"pattern": "*.py", "offset": 20}})
+    assert complete(context, [later]).reason == "exact_collection_unresolved"
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_dynamic_producer_cannot_choose_between_different_requests_by_success(success):
+    context = exact_input("sql_query")
+    rows = record(context, "sql_query", {"rows": ["unrelated"]}, "lookup", arguments={"sql": "SELECT 1"})
+    intended = record(context, "sql_query", {"rows": ["partial"]}, "requested", success=success,
+                      arguments={"sql": "SELECT 2"}, integrity=ContentIntegrity(is_truncated=True))
+    assert complete(context, [intended, rows]).reason == "exact_collection_unresolved"
+
+
+@pytest.mark.parametrize("tool,target", [
+    ("list_files", None), ("list_files", {"path": 3}), ("list_files", {"unknown": "wrong"}),
+    ("find_files", {"offset": 10}), ("search_text", {}), ("search_text", {"query": ""}),
+    ("git_changed_files", {"path": "src"}), ("sql_query", {"sql": "SELECT 1"}),
+])
+def test_invalid_selectors_request_specific_planning_correction(tool, target):
+    from core.planner_feedback import planner_retry_feedback
+    payload = proposal(tool=tool)
+    payload["steps"][0]["collection_target"] = target
+    request = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=(tool,))})
+    result = normalize_planner_proposal(payload, request)
+    assert result.proposed_plan is None
+    assert "collection_target" in planner_retry_feedback(result).message
+
+
+def test_effective_filters_reach_brain_without_registry_paths():
+    from core.brain import _build_brain_execution_brief
+    payload = proposal(tool="find_files")
+    payload["steps"][0]["collection_target"] = {"pattern": "*.py"}
+    request = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=("find_files",))})
+    plan = normalize_planner_proposal(payload, request).proposed_plan
+    restored = type(plan).model_validate_json(plan.model_dump_json())
+    context = brain_input().model_copy(update={"active_plan": restored, "active_step": restored.steps[0]})
+    brief = json.loads(_build_brain_execution_brief(context).split("\n", 1)[1])
+    assert brief["primary_tool"] == "find_files"
+    assert brief["collection_target"] == {"path": ".", "pattern": "*.py", "recursive": True}
+    assert "data_path" not in brief
+    assert restored == plan
+
+
+def test_typed_planner_cannot_bypass_producer_checks_or_authorize_new_tools():
+    from test_planner_boundary_hardening import accept, authorize, candidate, step
+    ctrl, request, context = authorize()
+    invalid = step(tool="read_file").model_copy(update={"deliverable_kind": "exact_enumeration"})
+    decision = accept(ctrl, context, candidate(request, (invalid,)))
+    assert decision.reason == "Retry Planner."
+    assert decision.accepted_plan is None
+    assert "primary_tool" in decision.planning_request.feedback.message
+    assert decision.planning_request.capabilities == request.capabilities
+    outside = invalid.model_copy(update={"primary_tool": "source_list"})
+    assert accept(ctrl, context, candidate(request, (outside,))).accepted_plan is None
+
+
+def test_repeated_invalid_intent_exhausts_existing_retry_without_reclassification():
+    from test_controller_planning import authorize, controller, result_input
+    ctrl = controller()
+    dispatch, request = authorize(ctrl)
+    invalid = proposal(tool="read_file")
+    for attempt in (1, 2):
+        assert request.attempt == attempt
+        result = normalize_planner_proposal(invalid, request, route="info")
+        assert result.proposed_plan is None
+        dispatch = ctrl.decide(result_input(dispatch, request, result))
+        assert dispatch.accepted_plan is dispatch.pending_tool_request is None
+        request = dispatch.planning_request
+    assert dispatch.terminal and dispatch.reason == "planning_retry_exhausted"
+    assert request is None
 
 
 @pytest.mark.parametrize("second_output", [False, True])
@@ -301,7 +456,7 @@ def test_metadata_supports_nested_paths_and_multiple_outputs_without_tool_specif
         outputs += (ExactCollectionOutput(("other",)),)
     definition = ToolDefinition("future_catalog", "general", exact_collection_outputs=outputs)
     monkeypatch.setattr(registry, "TOOL_DEFINITIONS", (*registry.TOOL_DEFINITIONS, definition))
-    context = brain_input(deliverable_kind="exact_enumeration")
+    context = exact_input("future_catalog")
     source = record(context, "future_catalog", {"catalog": {"members": ["ID:AbC", "ID:AbC"]},
                                                 "other": ["ignored"]})
     decision = complete(context, [source])
@@ -324,7 +479,7 @@ def make_driver(tmp_path, request, kind, actions, summary, *, final_model=None):
 
     model = SequenceModel(*(native_action(name, args) for name, args in actions),
                           native_action("brain_step_completed", {"message": summary}))
-    plan = proposal(kind, request, actions[0][0])
+    plan = proposal(kind, request, "list_files" if kind == "exact_enumeration" else actions[0][0])
     planner = PlannerService(provider=FakeProvider({**plan, "route": "action"}))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools),
                          agent_system_prompt="Execute the active step.")
@@ -383,6 +538,21 @@ def test_root_enumeration_native_completion_and_checkpoint_replay_do_not_reselec
         assert ".py:\n" in answer and ".md:\n" in answer and ".png:\n" in answer
 
 
+def test_native_supporting_discovery_and_other_directory_cannot_replace_root(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "nested.py").write_text("pass", encoding="utf-8")
+    _, accepted, _, calls, _, _ = make_driver(
+        tmp_path, "List the root.", "exact_enumeration", [
+            ("list_files", {"path": "src"}), ("list_files", {}),
+            ("find_files", {"pattern": "*.py"}),
+        ], "Done")
+    binding = accepted.decision.completion_evidence
+    assert calls == ["list_files", "list_files", "find_files"]
+    assert binding.exact_collection.source_record_index == 1
+    assert binding.exact_collection.source_request_id == binding.tool_request_ids[1]
+    assert binding.exact_collection.items == ("src/",)
+
+
 def test_snake_discovery_is_semantic_and_does_not_force_candidate_list_into_final_answer(tmp_path):
     for name in ("snake_ui.py", "snake_legacy.py", "snake_test.py"):
         (tmp_path / name).write_text("def snake_ui(): pass", encoding="utf-8")
@@ -405,7 +575,7 @@ def test_failed_binding_after_successful_mutation_never_retries_tools(tmp_path):
     driver, failed, _, calls, model, _ = make_driver(
         tmp_path, "Create receipt.txt and list the files.", "exact_enumeration", [
             ("write_file", {"path": "receipt.txt", "content": "once"}),
-            ("list_files", {"path": "."}), ("find_files", {"pattern": "*"}),
+            ("list_files", {"path": "receipt.txt"}), ("find_files", {"pattern": "*"}),
         ], "Created and enumerated.")
     assert failed.decision.terminal and failed.decision.reason == "exact_collection_unresolved"
     assert failed.decision.execution_status == ExecutionStatus.FAILED
@@ -423,8 +593,8 @@ def test_normalized_discovery_outputs_bind_and_structured_matches_render_without
     (tmp_path / "a.py").write_text("needle α\nneedle β\n", encoding="utf-8")
     runtime = SerializedToolRuntimePort(get_discovery_tools(str(tmp_path)))
     result = runtime.execute(ToolRequest(request_id="discovery", tool_name=tool_name, arguments=arguments))
-    context = brain_input(deliverable_kind="exact_enumeration")
-    source = record(context, tool_name).model_copy(update={"result": result})
+    context = exact_input(tool_name, arguments)
+    source = record(context, tool_name, arguments=arguments).model_copy(update={"result": result})
     decision = complete(context, [source])
     assert decision.completion_evidence.exact_collection.items == tuple(result.data[field])
     answer = rendered(context, decision, provider=True)

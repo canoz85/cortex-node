@@ -4,6 +4,7 @@ from collections.abc import Sized
 
 from core.protocol.enums import PlanningOperation, StepStatus
 from core.protocol.models import ExecutionPlan, ExecutionStep, PlanningRequest
+from core.protocol.historical_inputs import HistoricalInputError, bind_inputs
 from pydantic import ValidationError
 from tools.registry import get_tool_definition
 
@@ -12,10 +13,41 @@ MAX_PROPOSED_STEPS = 4
 INFO_REQUIRES_RUNTIME_EVIDENCE = (
     "NO_PLAN_REQUIRED cannot satisfy info: read-only runtime evidence is required"
 )
+EXACT_PRODUCER_REQUIRED = (
+    "exact_enumeration requires an authorized primary_tool marked exact_enumeration. "
+    "Use semantic for derived findings and intermediate evidence."
+)
+INVALID_COLLECTION_TARGET = (
+    "Specify collection_target only for exact_enumeration producers with target_fields. "
+    "Use the declared selectors, or {} for their defaults. Do not include pagination."
+)
 
 
 class PlanValidationError(ValueError):
     """A candidate violates a mechanically checkable planning invariant."""
+
+
+class CollectionIntentError(PlanValidationError):
+    """Repairable mismatch between an answer and its proposed producer."""
+
+
+def validate_collection_intent(step: ExecutionStep) -> ExecutionStep:
+    """Freeze effective selectors so defaults cannot drift across replay."""
+    if step.deliverable_kind == "exact_enumeration":
+        definition = get_tool_definition(step.primary_tool) if step.primary_tool else None
+        if not definition or not definition.exact_collection_outputs:
+            raise CollectionIntentError(EXACT_PRODUCER_REQUIRED)
+        if definition.collection_target_schema is not None:
+            if step.collection_target is None:
+                raise CollectionIntentError(INVALID_COLLECTION_TARGET)
+            try:
+                target = definition.collection_target(dict(step.collection_target))
+            except ValidationError as exc:
+                raise CollectionIntentError(INVALID_COLLECTION_TARGET) from exc
+            return step.model_copy(update={"collection_target": target})
+    if step.collection_target is not None:
+        raise CollectionIntentError(INVALID_COLLECTION_TARGET)
+    return step
 
 
 def validate_direct_response_route(request: PlanningRequest, *, route: str | None = None) -> None:
@@ -142,6 +174,12 @@ def validate_execution_plan(
           or (reconciled and plan.revision != request.base_revision + 1)):
         raise PlanValidationError("revision_plan_scope_mismatch")
     steps = tuple(step for step in plan.steps if step.step_id not in completed_ids)
+    if request.feedback and request.feedback.code == "historical_input":
+        # A correction cannot erase a declared dependency or move it to an
+        # unrelated step. A new clarification may supply the input directly.
+        selected = {step.step_id for step in steps if step.input_refs}
+        if not selected or not set(request.input_step_ids) <= selected:
+            raise HistoricalInputError("historical_input_missing")
     validate_proposed_step_count(steps)
     ids = tuple(step.step_id for step in plan.steps)
     if len(ids) != len(set(ids)):
@@ -157,11 +195,13 @@ def validate_execution_plan(
     ceiling = set(plan.available_tools)
     if not ceiling <= available or ceiling & unavailable:
         raise PlanValidationError("plan_capability_exceeds_controller_ceiling")
+    validated = {}
     for step in steps:
         if not step.title.strip() or not step.description.strip():
             raise PlanValidationError("proposed step titles and descriptions must be non-empty")
         if step.status != StepStatus.PENDING or step.attempt != 0:
             raise PlanValidationError("planner_authored_lifecycle_state")
+        validated[step.step_id] = bind_inputs(request, plan, validate_collection_intent(step))
         tool = step.primary_tool
         if tool is None:
             if not ceiling:
@@ -177,4 +217,4 @@ def validate_execution_plan(
             raise PlanValidationError(f"primary_tool '{tool}' is outside plan capability ceiling")
     if first_ready_step(plan, completed_steps=completed) is None:
         raise PlanValidationError("plan_has_no_ready_unfinished_step")
-    return plan
+    return plan.model_copy(update={"steps": tuple(validated.get(s.step_id, s) for s in plan.steps)})

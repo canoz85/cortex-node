@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from core.debug import log_historical_decision
 from core.protocol.enums import (
     BrainOutcome,
     ControllerDecisionType,
@@ -23,6 +24,7 @@ from core.protocol.models import (
     ToolResult,
 )
 from core.runtime.controller_transition import ControllerCoordinator
+from core.protocol.historical_inputs import HistoricalInputError, active_inputs, brain_context
 from core.runtime.worker_ports import (
     BrainPort,
     FinalizerPort,
@@ -99,6 +101,7 @@ class ExecutionDriver:
         """Produce and apply one authorization without dispatching it."""
 
         value = self._coordinator.transition(execution_state, controller_input)
+        log_historical_decision(controller_input, value.decision)
         if self._shadow_verifier is not None:
             try:
                 self._shadow_verifier.observe(execution_state, value.execution_state, controller_input)
@@ -173,9 +176,7 @@ class ExecutionDriver:
                 brain_input = BrainInput(
                     identity=protocol.identity,
                     cursor=protocol.cursor,
-                    context=controller_input.context.model_copy(
-                        update={"role": WorkerRole.BRAIN}
-                    ),
+                    context=brain_context(controller_input.context, protocol),
                     active_plan=protocol.active_plan,
                     active_step=protocol.active_step,
                     last_tool_result=(
@@ -214,7 +215,12 @@ class ExecutionDriver:
                     raise WorkerDispatchError(
                         "Tool request does not match the authorized execution state"
                     )
-                plan = execution_state.protocol_visible.active_plan
+                protocol = execution_state.protocol_visible
+                plan = protocol.active_plan
+                try:
+                    active_inputs(protocol, controller_input.context)
+                except HistoricalInputError as exc:
+                    raise WorkerDispatchError(str(exc)) from exc
                 if (plan is not None and plan.available_tools is not None
                         and request.tool_name not in plan.available_tools):
                     raise WorkerDispatchError("Tool is outside accepted plan capabilities")

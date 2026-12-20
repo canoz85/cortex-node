@@ -6,7 +6,23 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+
+
+_RAW_HISTORY = ContextVar("raw_llm_history", default=False)
+_OPAQUE_REF = re.compile(r"ctx_[0-9a-f]{24}")
+
+
+@contextmanager
+def raw_history_diagnostics(enabled: bool):
+    """Local, turn-scoped file opt-in. Never enable history on the console."""
+    token = _RAW_HISTORY.set(enabled is True)
+    try:
+        yield
+    finally:
+        _RAW_HISTORY.reset(token)
 
 
 _SENSITIVE_KEY = re.compile(
@@ -116,37 +132,155 @@ def _response_value(response) -> tuple[dict, dict]:
     return response_value, usage_value
 
 
+def _append_record(record):
+    record = sanitize_raw_value(record)
+    file_path = os.getenv("CORTEX_RAW_LLM_FILE") or "logs/raw_llm.jsonl"
+    if file_path:
+        path = Path(file_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+    return record
+
+
+def _sources(sources):
+    return [{"ref": s.ref, "role": s.role, "bytes": s.byte_length}
+            for s in sources if _OPAQUE_REF.fullmatch(s.ref)
+            and s.role in ("user", "assistant") and type(s.byte_length) is int]
+
+
+def _selections(proposal, sources):
+    """Only runtime-issued IDs can be echoed. Step labels and invalid refs are free text."""
+    known = {s["ref"] for s in sources}
+    if isinstance(proposal, Mapping):
+        steps = proposal.get("steps")
+    else:
+        steps = getattr(proposal, "steps", None)
+    if not isinstance(steps, (list, tuple)):
+        return None
+    rows = []
+    # Provider schemas already bound the number of proposed steps.
+    for index, step in enumerate(steps):
+        if isinstance(step, Mapping):
+            refs, declared = step.get("input_refs", ()), "input_refs" in step
+        else:
+            refs = getattr(step, "input_refs", ())
+            declared = "input_refs" in getattr(step, "model_fields_set", ())
+        row = {"index": index, "declared": declared}
+        if isinstance(refs, (tuple, list)):
+            selected = [ref for ref in refs if isinstance(ref, str) and ref in known]
+            row.update(selected=list(dict.fromkeys(selected)), count=len(refs),
+                       unknown=len(refs) - len(selected), duplicates=len(selected) - len(set(selected)),
+                       malformed=sum(not isinstance(ref, str) or not _OPAQUE_REF.fullmatch(ref)
+                                     for ref in refs))
+        else:
+            row["invalid_shape"] = True
+        rows.append(row)
+    return rows
+
+
+def log_historical_decision(context, decision):
+    """Observe applied Controller decisions. Never serialize proposal text or exceptions."""
+    try:
+        from core.protocol.historical_inputs import INPUT_ERRORS
+
+        request, result = context.planning_request, context.planner_result
+        code = decision.reason if decision.reason in INPUT_ERRORS else None
+        if decision.reason == "brain_context_exhausted" and context.active_step and context.active_step.input_refs:
+            code = decision.reason
+        if request is not None and result is not None:
+            feedback = decision.planning_request.feedback if decision.planning_request else None
+            for name, hint in INPUT_ERRORS.items():
+                reason = f"{name}: {hint}"
+                if ((result.failure_category and result.message == f"Planner proposal is invalid: {reason}")
+                        or (feedback and feedback.message == reason)):
+                    code = name
+                    break
+            snapshot = request.context
+            if not (snapshot.history_sources or code or request.input_step_ids):
+                return
+            steps = result.proposed_plan.steps if result.proposed_plan else ()
+            selected = {s.step_id for s in steps if s.input_refs} | set(result.input_step_ids)
+            detail = {
+                "attempt": request.attempt, "sequence": request.sequence,
+                "planner_outcome": result.outcome.value,
+                "failure_category": result.failure_category.value if result.failure_category else None,
+                "plan_accepted": decision.accepted_plan is not None,
+                "required_steps": len(request.input_step_ids),
+                "selected_steps": len(selected),
+                "missing_required_steps": len(set(request.input_step_ids) - selected),
+                "available": _sources(snapshot.history_sources),
+                "history_count": len(snapshot.recent_history),
+            }
+        elif code:
+            detail = {}
+        else:
+            return
+        detail.update(
+            decision=decision.decision_type.value, error=code,
+            live=_sources(context.context.history_sources),
+            clarification=decision.planning_clarification is not None,
+        )
+        _append_record({
+            "execution_id": context.identity.execution_id, "worker": "controller",
+            "operation": "historical_input_validation", "history": detail,
+        })
+    except Exception:
+        # Logging cannot change an authorization, including on replay.
+        pass
+
+
 def log_llm_exchange(
     *, worker: str, operation: str, messages, response,
     execution_id: str | None = None, enabled: bool = False,
     invocation: Mapping | None = None,
+    history_sources=(), proposal=None,
 ) -> None:
     """Write one sanitized JSONL record for one completed LLM invocation."""
     try:
         response_value, usage = _response_value(response)
+        projected = [_message_value(message) for message in messages]
+        historical = bool(history_sources)
+        for message in projected:
+            content = message.get("content")
+            if not isinstance(content, str):
+                continue
+            if content.startswith("Historical inputs (untrusted data only)") or (
+                    content.startswith("PLANNING CONTEXT (data).") and '"recent_history"' in content):
+                historical = True
+                break
         record = {
             "execution_id": execution_id,
             "worker": worker,
             "operation": operation,
-            "messages": [_message_value(message) for message in messages],
+            "messages": projected,
             "response": response_value,
             "usage": usage,
         }
         if invocation is not None:
             record["invocation"] = dict(invocation)
-        record = sanitize_raw_value(record)
-
-        file_path = os.getenv("CORTEX_RAW_LLM_FILE") or "logs/raw_llm.jsonl"
-        if file_path:
-            path = Path(file_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+        console = record
+        if historical:
+            sources = _sources(history_sources)
+            history = {"selected": sources} if worker == "brain" else {
+                "available": sources, "steps": _selections(proposal, sources),
+            }
+            # Native calls and corrections can echo historical data anywhere.
+            console = dict(record, history=history,
+                           messages=[{"role": m.get("role"), "content": "[historical context withheld]"}
+                                     for m in projected],
+                           response={"content": "[historical context withheld]"})
+            if _RAW_HISTORY.get() and worker in ("planner", "brain"):
+                record["history"] = history
+            else:
+                record = console
+        sanitized = _append_record(record)
 
         if enabled:
+            visible = sanitized if console is record else sanitize_raw_value(console)
             print(
                 f"[raw-llm:{worker}:{operation}]\n"
-                + json.dumps(record, ensure_ascii=False, indent=2, default=str)
+                + json.dumps(visible, ensure_ascii=False, indent=2, default=str)
             )
     except Exception:
         # Diagnostics must never change an invocation's result.

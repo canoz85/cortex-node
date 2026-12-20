@@ -47,9 +47,11 @@ from .models import (
 )
 from .completion_identity import (requirement_scope, evidence_identity, plan_validation_identity,
     eligible_records, completion_provenance_records, accepted_step, binding_for)
+from .historical_inputs import INPUT_ERRORS, HistoricalInputError, active_inputs, check_inputs
 from core.planner_revision import RevisionRejection, reconcile_revision
 from core.planner_validation import (
-    PlanValidationError, first_ready_step, validate_direct_response_route, validate_execution_plan,
+    CollectionIntentError, PlanValidationError, first_ready_step, validate_collection_intent,
+    validate_direct_response_route, validate_execution_plan,
 )
 from core.planner_progress import build_planner_progress
 from core.planner_feedback import planner_retry_feedback
@@ -72,10 +74,12 @@ class CortexController:
     """
 
     @staticmethod
-    def start_execution(execution_id: str, async_policy: AsyncJobPolicy | None = None) -> ExecutionState:
+    def start_execution(execution_id: str, async_policy: AsyncJobPolicy | None = None,
+                        *, session_id: str | None = None) -> ExecutionState:
         """Create the initial protocol state without interpreting graph fields."""
         return ExecutionState(protocol_visible=ProtocolVisibleState(
-            identity=ExecutionIdentity(execution_id=execution_id, protocol_version="1.0"),
+            identity=ExecutionIdentity(execution_id=execution_id, protocol_version="1.0",
+                                       session_id=session_id),
             cursor=ExecutionCursor(),
             async_policy=async_policy or AsyncJobPolicy(),
         ))
@@ -115,6 +119,13 @@ class CortexController:
                 "local_async_cancellation_requested",
                 source=CancellationSource.LOCAL,
             )
+
+        try:
+            active_inputs(controller_input, controller_input.context)
+            self._check_plan_inputs(controller_input, controller_input.active_plan,
+                                    checked=controller_input.active_step)
+        except HistoricalInputError as exc:
+            return self._terminate(controller_input.cursor, exc.code, failure_reason=str(exc))
 
         active_async_job_ids = controller_input.get_active_async_job_ids()
         if len(active_async_job_ids) > 1:
@@ -169,6 +180,19 @@ class CortexController:
             return self._resume_tool_batch(controller_input)
 
         return self._decide_initial(controller_input)
+
+    @staticmethod
+    def _check_plan_inputs(context: ControllerInput, plan: ExecutionPlan | None,
+                           *, checked: ExecutionStep | None = None) -> None:
+        # Check pending work too: completing one step can dispatch its successor
+        # in the very same transition. Completed bindings remain historical.
+        if plan is None:
+            return
+        for step in plan.steps:
+            if step == checked or step.status == StepStatus.COMPLETED:
+                continue
+            if step.input_refs or step.input_binding_id is not None:
+                check_inputs(context.identity, context.context, plan, step)
 
     def _decide_from_async_wake(
         self,
@@ -356,8 +380,26 @@ class CortexController:
                     plan = validate_execution_plan(
                         plan, request, route=planner_result.planner_route, reconciled=True,
                     )
+                except (CollectionIntentError, HistoricalInputError) as exc:
+                    # Typed Planner ports can bypass proposal normalization.
+                    failure = PlannerResult(
+                        outcome=PlannerOutcome.FAILED, request_id=request.request_id,
+                        planner_route=planner_result.planner_route,
+                        failure_category=PlanningFailureCategory.INVALID_OUTPUT,
+                        message=f"Planner proposal is invalid: {exc}",
+                        input_step_ids=tuple(step.step_id for step in plan.steps
+                                             if step.input_refs and step.status != StepStatus.COMPLETED),
+                    )
+                    return self._decide_from_planner(controller_input.model_copy(
+                        update={"planner_result": failure},
+                    ))
                 except PlanValidationError as exc:
                     return self._terminate(controller_input.cursor, f"invalid_planner_plan:{exc}")
+
+                try:
+                    self._check_plan_inputs(controller_input, plan)
+                except HistoricalInputError as exc:
+                    return self._terminate(controller_input.cursor, exc.code, failure_reason=str(exc))
 
                 if (controller_input.completion_validation_error is not None
                         or any(step.completion_requirement is not None for step in plan.steps)):
@@ -415,11 +457,11 @@ class CortexController:
 
             case PlannerOutcome.FAILED:
                 request = controller_input.planning_request
+                feedback = planner_retry_feedback(planner_result)
                 if (planner_result.failure_category in {
                         PlanningFailureCategory.INVALID_OUTPUT,
                         PlanningFailureCategory.PROVIDER_FAILURE,
                     } and request.attempt < request.max_attempts):
-                    feedback = planner_retry_feedback(planner_result)
                     retry_request = self._build_planning_request(
                         controller_input, operation=request.operation,
                         planner_route=request.planner_route or planner_result.planner_route,
@@ -428,10 +470,27 @@ class CortexController:
                         episode_id=request.episode_id, attempt=request.attempt + 1,
                         context_override=request.context,
                     )
-                    retry_request = retry_request.model_copy(update={"feedback": feedback})
+                    retry_request = retry_request.model_copy(update={
+                        "feedback": feedback, "input_step_ids": planner_result.input_step_ids,
+                    })
                     return self._planning_dispatch(
                         controller_input, retry_request, "Retry Planner.",
                     )
+                if feedback and feedback.code == "historical_input":
+                    prompt = (
+                        "I couldn't match the earlier input to this request. "
+                        "Could you paste the original data and any previous results I should use?"
+                    )
+                    if feedback.message.startswith("historical_input_too_large:"):
+                        prompt = (
+                            "The earlier messages are too large to use together. "
+                            "Could you send just the complete data needed for this request?"
+                        )
+                    return self._pause(
+                        controller_input.cursor, reason="needs_input", reconciliation_required=False,
+                    ).model_copy(update={"planning_clarification": PlanningClarification(
+                        request=request, prompt=prompt,
+                    )})
                 failure_reason = (
                     planner_result.message.strip() or "planner_failed"
                 )
@@ -615,6 +674,11 @@ class CortexController:
                 "Controller dispatched to Brain without BrainResult."
             )
 
+        if (controller_input.active_step and controller_input.active_step.input_refs
+                and (brain_result.error_code in INPUT_ERRORS or brain_result.error_code == "brain_context_exhausted")):
+            return self._terminate(controller_input.cursor, brain_result.error_code,
+                                   failure_reason=INPUT_ERRORS.get(brain_result.error_code, brain_result.message))
+
         if brain_result.outcome == BrainOutcome.STEP_COMPLETED:
             plan, active_step = self._validate_active_step(
                 controller_input, transition="completion provenance binding",
@@ -638,6 +702,9 @@ class CortexController:
                     update={"brain_result": rejected},
                 ))
             try:
+                if (active_step.deliverable_kind == "exact_enumeration"
+                        and active_step.primary_tool not in (plan.available_tools or ())):
+                    raise InvalidExactCollection("Exact collection producer outside plan capabilities")
                 exact_collection = self._resolve_exact_collection(active_step, records)
             except InvalidExactCollection as exc:
                 # Binding failure cannot authorize another execution of successful
@@ -795,6 +862,13 @@ class CortexController:
                         controller_input,
                         transition="final answer",
                     )
+                    if active_step.deliverable_kind == "exact_enumeration":
+                        return self._terminate(
+                            controller_input.cursor, "exact_collection_unresolved",
+                            accepted_plan=self._update_active_step_status(controller_input, StepStatus.FAILED),
+                            failed_step_id=active_step.step_id,
+                            failure_reason="Exact enumeration requires a bound step completion",
+                        )
                     accepted_plan = self._update_active_step_status(
                         controller_input,
                         StepStatus.COMPLETED,
@@ -964,23 +1038,39 @@ class CortexController:
         if step.deliverable_kind == "semantic":
             return None
 
+        try:
+            step = validate_collection_intent(step)
+        except CollectionIntentError as exc:
+            raise InvalidExactCollection(str(exc)) from exc
+        definition = get_tool_definition(step.primary_tool)
+        # Choose the request scope before testing success or completeness. A
+        # partial/failed intended call must never promote another invocation.
+        requests = [(i, r) for i, r in enumerate(records) if r.tool_name == step.primary_tool]
+        if step.collection_target is None and len(requests) > 1:
+            raise InvalidExactCollection("Ambiguous exact collection producer requests")
         candidates = []
-        for index, record in enumerate(records):
+        for index, record in requests:
             result = record.result
             if not result.success:
                 continue
-            definition = get_tool_definition(record.tool_name)
-            if definition is None:
-                continue
+            if step.collection_target is not None:
+                try:
+                    target = definition.collection_target(record.arguments, from_request=True)
+                except ValueError:
+                    continue
+                if target != step.collection_target:
+                    continue
             # This slice binds one complete collection, never a partial page or
             # an automatic composition of pages. Missing pagination is allowed
             # for non-paginated tools such as immediate directory enumeration.
-            if result.integrity.is_truncated or (
-                result.pagination is not None and (
-                    result.pagination.has_more or result.pagination.offset != 0
-                    or result.pagination.returned_items != result.pagination.total_items
-                )
-            ):
+            if (result.integrity.is_truncated or result.integrity.stdout_truncated
+                    or result.integrity.stderr_truncated):
+                continue
+            page = result.pagination
+            if page is not None and (page.has_more or page.offset != 0
+                                     or page.returned_items != page.total_items):
+                continue
+            if definition.planning and definition.planning.pagination and record.arguments.get("offset", 0) != 0:
                 continue
             for output in definition.exact_collection_outputs:
                 try:
@@ -994,7 +1084,10 @@ class CortexController:
             raise InvalidExactCollection(
                 f"exact enumeration requires one valid trusted collection; found {len(candidates)}"
             )
-        return candidates[0]
+        selected = candidates[0]
+        if sum(r.result.request_id == selected.source_request_id for r in records) != 1:
+            raise InvalidExactCollection("Ambiguous exact collection request identity")
+        return selected
 
     @staticmethod
     def _bind_exact_collection(proposal, records) -> ExactCollection | None:
@@ -1019,6 +1112,8 @@ class CortexController:
 
         if not isinstance(value, (list, tuple)):
             raise InvalidExactCollection("exact collection source must resolve to a collection")
+        if record.result.pagination and len(value) != record.result.pagination.returned_items:
+            raise InvalidExactCollection("exact collection size disagrees with pagination")
         return proposal.model_copy(update={
             "source_request_id": record.result.request_id,
             "items": tuple(value),

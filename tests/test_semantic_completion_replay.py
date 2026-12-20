@@ -1,4 +1,4 @@
-"""Offline characterizations of raw_llm.jsonl executions f3777b8f92e9 and ef2b5570b6c6.
+"""Offline replays of f3777b8f92e9, 38bd3dfad430 and ef2b5570b6c6.
 
 Keep the two-step plans and decisive evidence, with shortened messages and synthetic
 tool payloads. No local logs, repository, network, model or computation runtime needed.
@@ -26,7 +26,7 @@ from test_completion_service import FakeProvider
 from tools.registry import get_tool_definition
 
 
-def start(execution_id, request, tools, steps, *, coverage=None):
+def start(execution_id, request, tools, steps, *, coverage=None, rejected_step=None):
     """Use real plan normalization, Controller transitions and deferred worker dispatch."""
     controller = create_controller_node(
         planning_capabilities=PlanningCapabilities(available_tools=tools),
@@ -44,6 +44,20 @@ def start(execution_id, request, tools, steps, *, coverage=None):
             for i, (title, description, kind) in enumerate(steps, 1)
         ],
     }
+    if rejected_step is not None:
+        first, *rest = proposal["steps"]
+        bad = {**proposal, "steps": [{**first, **rejected_step}, *rest]}
+        original = planning["controller_decision"].planning_request
+        invalid = normalize_planner_proposal(bad, original)
+        assert invalid.proposed_plan is None
+        planning = controller({**planning, "planner_result": invalid})
+        retry = planning["controller_decision"]
+        assert retry.decision_type == ControllerDecisionType.DISPATCH_PLANNER
+        assert retry.accepted_plan is retry.pending_tool_request is None
+        assert retry.planning_request.episode_id == original.episode_id
+        assert retry.planning_request.attempt == 2
+        assert "primary_tool" in retry.planning_request.feedback.message
+        assert not planning["execution_state"].working.tool_execution_history
     result = normalize_planner_proposal(proposal, planning["controller_decision"].planning_request)
     if coverage is not None:
         # Counterfactual only. ProposedStep currently has no coverage field.
@@ -80,20 +94,20 @@ def observe(controller, state, name, args, data):
     return controller({**authorized, "execution_state": captured})
 
 
-@pytest.mark.parametrize("kind", ["exact_enumeration", "semantic"])
-def test_git_intermediate_history_classification(kind):
-    # The semantic variant changes only the proposal, never an accepted plan.
+@pytest.mark.parametrize("producer", [None, "git_log"])
+def test_git_intermediate_history_classification(producer):
     controller, state = start(
         "f3777b8f92e9",
         "Analyze the last 50 commits, compute intervals, the three longest gaps and weekday counts.",
         ("git_log", "compute_python"),
         [
-            ("Retrieve commit history", "Fetch the last 50 commits as raw data for analysis.", kind),
+            ("Retrieve commit history", "Fetch the last 50 commits as raw data for analysis.", "semantic"),
             ("Analyze commit intervals and weekday distribution",
              "Compute elapsed times, the three largest gaps and weekday counts.", "semantic"),
         ],
+        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer},
     )
-    assert state["execution_state"].protocol_visible.active_step.deliverable_kind == kind
+    assert state["execution_state"].protocol_visible.active_step.deliverable_kind == "semantic"
     state = observe(controller, state, "git_log", {"limit": 50}, {
         "exit_code": 0, "args": ["log", "-n50", "--pretty=format:%h %ad %an %s", "--date=short"],
         "stdout": "\n".join(f"{i:07x} 2026-12-{18 - i // 3:02d} author change" for i in range(50)),
@@ -102,16 +116,32 @@ def test_git_intermediate_history_classification(kind):
     finished = action(controller, state, "brain_step_completed",
                       message="Retrieved 50 commits with dates for subsequent analysis.")
     decision = finished["controller_decision"]
-    if kind == "exact_enumeration":
-        assert decision.reason == "exact_collection_unresolved"
-        assert decision.failed_step_id == "s1"
-        assert decision.failure_reason.endswith("found 0")
-        assert not finished["execution_state"].protocol_visible.completion_provenance
-    else:
-        assert decision.completed_step_id == "s1"
-        assert decision.next_step_id == "s2"
-        assert decision.completion_evidence.exact_collection is None
-        assert not decision.terminal  # Date-only evidence still cannot prove precise elapsed time.
+    assert decision.completed_step_id == "s1"
+    assert decision.next_step_id == "s2"
+    assert decision.completion_evidence.exact_collection is None
+    assert not decision.terminal  # Date-only evidence still cannot prove precise elapsed time.
+
+
+@pytest.mark.parametrize("producer", [None, "compute_python"])
+def test_h4_followup_needs_a_corrected_proposal_before_dispatch(producer):
+    controller, state = start(
+        "38bd3dfad430", "Test each condition independently and compare all alternatives in a table.",
+        ("compute_python", "list_files", "find_files", "read_file"),
+        [
+            ("Condition Necessity and Simplification Testing",
+             "Using compute_python remove each H4 condition and track accuracy and predictions for 24-31.",
+             "semantic"),
+            ("Comparative Analysis", "Compare results and reassess prior certainty.", "semantic"),
+            ("Experimental Design", "Design a distinguishing experiment.", "semantic"),
+        ],
+        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer},
+    )
+    # The corrected classification is a second Planner response. No history or compute delivery here.
+    assert state["execution_state"].protocol_visible.active_step.deliverable_kind == "semantic"
+    state = observe(controller, state, "list_files", {"path": "."}, {"entries": ["unrelated.txt"]})
+    state = observe(controller, state, "compute_python", {"code": "print(1)"}, {"stdout": "1"})
+    finished = action(controller, state, "brain_step_completed", message="Comparison prepared.")
+    assert finished["controller_decision"].completion_evidence.exact_collection is None
 
 
 @pytest.mark.parametrize("bind_coverage", [False, True], ids=["recorded", "missing-target-control"])
