@@ -30,6 +30,9 @@ and their combined results can be handled within the available context.
 Never batch dependent operations or combine executable calls with
 inspection or lifecycle actions.
 
+When using compute_python, calculate from the requested inputs in the code.
+Print the computed result. Never print a precomputed or assumed answer.
+
 Put arguments in native calls and leave content empty.
 Do not return JSON outcome envelopes, textual lifecycle outcomes, or function-call syntax.
 """
@@ -288,10 +291,10 @@ def _build_execution_messages(
             brain_input.coverage_assessment.model_dump_json(),
         ))
     messages.extend(_build_step_progress_messages(brain_input=brain_input, payload_chars=budget))
-    if brain_input.retry.last_error_code == DUPLICATE_SUCCESSFUL_CALL:
+    if brain_input.retry.last_error_code in {DUPLICATE_SUCCESSFUL_CALL, "completion_evidence_missing"}:
         messages.append(BrainMessage(
             role="system", content="Tool-call rejection (runtime data):\n" + json.dumps({
-                "code": DUPLICATE_SUCCESSFUL_CALL,
+                "code": brain_input.retry.last_error_code,
                 "message": brain_input.retry.last_error_message,
             }, ensure_ascii=True),
         ))
@@ -313,6 +316,17 @@ def _build_brain_execution_brief(
         "description": current_step.description,
         "deliverable_kind": current_step.deliverable_kind,
     }
+    if current_step.deliverables and current_step.deliverable_kind == "semantic":
+        payload["deliverables"] = current_step.deliverables
+        payload["completion"] = (
+            "Answer each deliverable using the requested inputs and cite its supporting request_id. "
+            "Check that the evidence covers the actual target, not just a sample. Continue incomplete evidence."
+        )
+    if brain_input.active_plan and brain_input.active_plan.required_methods:
+        payload["required_methods"] = brain_input.active_plan.required_methods
+    if brain_input.active_plan and brain_input.active_plan.effects:
+        payload["authorized_targets"] = [target for tool, target in brain_input.active_plan.effects
+                                         if tool == current_step.primary_tool and tool in (brain_input.active_plan.available_tools or ())]
     if current_step.primary_tool is not None:
         payload["primary_tool"] = current_step.primary_tool
     if current_step.collection_target is not None:

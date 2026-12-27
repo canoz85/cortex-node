@@ -616,7 +616,7 @@ def test_execution_prompt_is_step_scoped_and_has_one_native_contract():
     assert brief["deliverable_kind"] == "semantic"
     rendered = "\n".join(m.content for m in messages)
     assert rendered.count("The active step is the sole execution objective") == 1
-    assert rendered.count("Return one native action") == 1
+    assert rendered.count("Return exactly one native response") == 1
     assert '"kind":"STEP_COMPLETED"' not in rendered
     assert "semantic result" not in SYSTEM_PROMPT_TEMPLATE
     assert "semantic result" in LIFECYCLE_ACTION_SCHEMAS[0]["function"]["parameters"]["properties"]["message"]["description"]

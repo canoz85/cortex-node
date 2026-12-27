@@ -31,6 +31,7 @@ from core.runtime.worker_ports import (
     PlannerPort,
     ToolRuntimePort,
 )
+from core.planner_validation import permitted_call
 from core.tool_call_guard import DuplicateSuccessfulCall, reject_duplicate_successful_calls
 
 
@@ -224,6 +225,8 @@ class ExecutionDriver:
                 if (plan is not None and plan.available_tools is not None
                         and request.tool_name not in plan.available_tools):
                     raise WorkerDispatchError("Tool is outside accepted plan capabilities")
+                if not permitted_call(plan, protocol.active_step, request):
+                    raise WorkerDispatchError("Tool effect outside the user-authorized target")
                 # A restored authorization must not execute an already captured
                 # success. Use durable state, not the older authorization input.
                 dispatch_context = controller_input.model_copy(update={

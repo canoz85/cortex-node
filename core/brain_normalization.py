@@ -19,7 +19,7 @@ from core.tool_call_guard import (
 from core.protocol.enums import BrainOutcomeKind as Kind, StepStatus
 from core.protocol.models import (
     BrainInput, BrainOutcome, BrainUsage, ReplanRequest,
-    StepCompletionEvidence, ToolRequest,
+    StepCompletionEvidence, ToolRequest, SupportedResult,
 )
 
 
@@ -150,6 +150,7 @@ def _native_outcome(
         summary = arguments["message"]
         return BrainOutcome(
             outcome=Kind.STEP_COMPLETED, step_id=step_id, message=summary,
+            results=tuple(SupportedResult.model_validate(item) for item in arguments.get("results", ())),
             completion_evidence=StepCompletionEvidence(
                 step_id=step_id, summary=summary,
             ),
@@ -181,7 +182,9 @@ def validate_native_call(
     if name in allowed_tools:
         return name, arguments
     if name == "brain_step_completed":
-        _only_fields(arguments, {"message"})
+        _only_fields(arguments, {"message", "results"})
+        if "results" in arguments and not isinstance(arguments["results"], list):
+            raise InvalidBrainOutput("invalid_results")
         _text(arguments.get("message"), "message")
     elif name == "brain_step_failed":
         _only_fields(arguments, {"message"})

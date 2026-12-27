@@ -166,7 +166,7 @@ def test_rejection_decision_is_atomic_and_provenance_survives_acceptance_round_t
 
 def test_create_path_is_not_revision_reconciled():
     plan = ExecutionPlan(plan_id="fresh", revision=1, available_tools=("read_file",),
-                         steps=(replacement().model_copy(update={"depends_on_step_ids": ()}),))
+                         steps=(replacement().model_copy(update={"depends_on_step_ids": (), "deliverables": ("New approach",)}),))
     ctrl = CortexController(20, planning_capabilities=PlanningCapabilities(available_tools=("read_file",)))
     initial = ControllerInput(identity=IDENTITY, cursor=ExecutionCursor(),
                               context=ExecutionContext(user_request="Finish"))
@@ -207,3 +207,18 @@ def test_omitting_hint_alone_cannot_turn_a_retry_into_a_revision():
     assert reconcile_revision(request(), BASE, proposal(revised)).steps == (DONE, revised)
     with pytest.raises(RevisionRejection, match="completed_step_changed"):
         reconcile_revision(request(), BASE, proposal(DONE.model_copy(update={"primary_tool": None}), revised))
+
+
+def test_replan_preserves_remaining_deliverables_and_rejects_forged_authority():
+    from core.planner_validation import PlanValidationError, validate_execution_plan
+    failed = FAILED.model_copy(update={"deliverables": ("A", "B")})
+    base = BASE.model_copy(update={"steps": (DONE, failed), "available_tools": ("read_file",)})
+    revise = request(base_plan=base, interrupted_step=failed)
+    dropped = proposal(replacement().model_copy(update={"deliverables": ("A",)}))
+    with pytest.raises(PlanValidationError, match="dropped"):
+        validate_execution_plan(dropped, revise)
+    forged = proposal(replacement().model_copy(update={"deliverables": ("A", "B")})).model_copy(
+        update={"effects": (("write_file", "other.txt"),), "required_methods": ("write_file",)})
+    bound = validate_execution_plan(forged, revise)
+    assert bound.effects == bound.required_methods == ()
+    assert bound.steps[0].deliverables == ("A", "B")

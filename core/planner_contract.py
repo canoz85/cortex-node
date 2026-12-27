@@ -15,8 +15,16 @@ class PlannerProposalResultType(str, Enum):
     PLANNING_FAILED = "PLANNING_FAILED"
 
 
+def _step_schema(schema):
+    # Constrain new generation. Older typed proposals are bound to their title
+    # by Controller validation and cannot implicitly become acquisition-only.
+    if schema["properties"]["deliverable_kind"].get("const") == "semantic":
+        schema["required"].append("deliverables")
+        schema["properties"]["deliverables"] = {"type": "array", "items": {"type": "string", "minLength": 1}}
+
+
 class ProposedStep(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", json_schema_extra=_step_schema)
     step_id: str = Field(min_length=1)
     title: str = Field(
         min_length=1,
@@ -35,6 +43,10 @@ class ProposedStep(BaseModel):
             "collections alone do not make a step exact_enumeration. For exact_enumeration "
             "primary_tool must identify the intended exact collection producer."
         ),
+    )
+    deliverables: tuple[str, ...] | None = Field(
+        default=None, description="One distinct short label per requested result or target. "
+        "Use [] only for intermediate acquisition feeding a dependent step.",
     )
     primary_tool: str | None = Field(default=None, min_length=1)
     collection_target: dict[str, TargetValue] | None = Field(

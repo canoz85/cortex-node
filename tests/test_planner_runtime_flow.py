@@ -73,8 +73,12 @@ def test_one_semantic_step_can_use_additional_authorized_evidence_without_replan
                     return AIMessage(content="", tool_calls=[{"name": "list_files",
                         "args": {"path": "."}, "id": "list"}])
                 if len(tool_calls) == 2:
+                    view = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
+                    row = json.loads(view.split("\n", 1)[1])["current_attempts"][-1]
                     return AIMessage(content="", tool_calls=[{"name": "brain_step_completed",
-                        "args": {"message": "Read a.txt: hello"}, "id": "completed"}])
+                        "args": {"message": "Read a.txt: hello", "results": [{
+                            "deliverable": "Explain the workspace note", "source": row["request_id"],
+                            "answer": "Read a.txt: hello"}]}, "id": "completed"}])
                 return AIMessage(content="", tool_calls=[{"name": "read_file",
                     "args": {"path": "a.txt"}, "id": "read"}])
             return AIMessage(content="The file says hello.")

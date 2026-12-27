@@ -16,17 +16,15 @@ from core.graph_brain import create_brain_node
 from core.graph_controller import create_controller_node
 from core.planner_normalization import normalize_planner_proposal
 from core.protocol.bridge import build_brain_input
-from core.protocol.completion_identity import completion_provenance_records, evidence_identity
 from core.protocol.controller import CortexController
-from core.protocol.enums import BrainOutcomeKind, ControllerDecisionType, ExecutionStatus
+from core.protocol.enums import BrainOutcomeKind, ControllerDecisionType
 from core.protocol.models import CoverageRequirement, PlanningCapabilities, ToolResult
 from core.runtime.tool_result_integration import integrate_tool_result
-from core.shadow_verifier import select_verifier_evidence
 from test_completion_service import FakeProvider
 from tools.registry import get_tool_definition
 
 
-def start(execution_id, request, tools, steps, *, coverage=None, rejected_step=None):
+def start(execution_id, request, tools, steps, *, coverage=None, rejected_step=None, labels=None, route="info", primary=None):
     """Use real plan normalization, Controller transitions and deferred worker dispatch."""
     controller = create_controller_node(
         planning_capabilities=PlanningCapabilities(available_tools=tools),
@@ -37,13 +35,18 @@ def start(execution_id, request, tools, steps, *, coverage=None, rejected_step=N
         "user_input": request,
     })
     proposal = {
-        "result": "PLAN_PROPOSED", "route": "info", "objective": request, "message": "",
+        "result": "PLAN_PROPOSED", "route": route, "objective": request, "message": "",
         "steps": [
             {"step_id": f"s{i}", "title": title, "description": description,
              "deliverable_kind": kind, "dependencies": [] if i == 1 else ["s1"]}
             for i, (title, description, kind) in enumerate(steps, 1)
         ],
     }
+    if labels is not None:
+        for step, targets in zip(proposal["steps"], labels, strict=True):
+            step["deliverables"] = targets
+    if primary:
+        proposal["steps"][-1]["primary_tool"] = primary
     if rejected_step is not None:
         first, *rest = proposal["steps"]
         bad = {**proposal, "steps": [{**first, **rejected_step}, *rest]}
@@ -84,12 +87,12 @@ def action(controller, state, name, **args):
     return controller({**state, **update})
 
 
-def observe(controller, state, name, args, data):
+def observe(controller, state, name, args, data, **metadata):
     authorized = action(controller, state, name, **args)
     decision = authorized["controller_decision"]
     assert decision.decision_type == ControllerDecisionType.DISPATCH_TOOL_RUNTIME
     result = ToolResult(request_id=decision.pending_tool_request.request_id,
-                        success=True, message="OK", data=data)
+                        success=True, message="OK", data=data, **metadata)
     captured = integrate_tool_result(authorized["execution_state"], decision, result)
     return controller({**authorized, "execution_state": captured})
 
@@ -105,7 +108,8 @@ def test_git_intermediate_history_classification(producer):
             ("Analyze commit intervals and weekday distribution",
              "Compute elapsed times, the three largest gaps and weekday counts.", "semantic"),
         ],
-        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer},
+        labels=[[], ["Intervals", "Longest gaps", "Weekday counts"]],
+        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer, "deliverables": ["Invalid"]},
     )
     assert state["execution_state"].protocol_visible.active_step.deliverable_kind == "semantic"
     state = observe(controller, state, "git_log", {"limit": 50}, {
@@ -134,14 +138,15 @@ def test_h4_followup_needs_a_corrected_proposal_before_dispatch(producer):
             ("Comparative Analysis", "Compare results and reassess prior certainty.", "semantic"),
             ("Experimental Design", "Design a distinguishing experiment.", "semantic"),
         ],
-        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer},
+        rejected_step={"deliverable_kind": "exact_enumeration", "primary_tool": producer, "deliverables": ["Invalid"]},
     )
     # The corrected classification is a second Planner response. No history or compute delivery here.
     assert state["execution_state"].protocol_visible.active_step.deliverable_kind == "semantic"
     state = observe(controller, state, "list_files", {"path": "."}, {"entries": ["unrelated.txt"]})
     state = observe(controller, state, "compute_python", {"code": "print(1)"}, {"stdout": "1"})
     finished = action(controller, state, "brain_step_completed", message="Comparison prepared.")
-    assert finished["controller_decision"].completion_evidence.exact_collection is None
+    assert finished["controller_decision"].completion_evidence is None
+    assert finished["controller_decision"].completed_step_id is None
 
 
 @pytest.mark.parametrize("bind_coverage", [False, True], ids=["recorded", "missing-target-control"])
@@ -159,7 +164,7 @@ def test_euler_sample_only_computation(bind_coverage):
              "Implement both solutions, compute both answers and compare time and space complexity.",
              "semantic"),
         ],
-        coverage=provider,
+        coverage=provider, labels=[[], ["result-15", "result-67", "comparison"]],
     )
     for number, text in [(15, "Count paths through a 20 by 20 grid."),
                          (67, "Compute the maximum path sum in the 100-row triangle.txt. "
@@ -195,18 +200,117 @@ def test_euler_sample_only_computation(bind_coverage):
 
     assert context.active_step.completion_requirement is None
     assert context.coverage_assessment is None
-    accepted = finished["controller_decision"].completion_evidence
-    records = completion_provenance_records(context.identity, context.active_plan,
-                                            context.active_step, context.tool_execution_history)
-    assert [r.tool_name for r in records] == ["find_files", "list_files", "compute_python"]
-    assert accepted.evidence_id == evidence_identity(records)
-    assert accepted.tool_request_ids == tuple(r.result.request_id for r in records)
-    # The recorded PASS was an audit of this projection, never an input to Controller.
-    assert select_verifier_evidence(records, accepted, context.active_step) == (records[-1],)
+    assert finished["controller_decision"].completion_evidence is None
+    assert finished["execution_state"].protocol_visible.completed_step_ids == ("s1",)
+    assert finished["controller_decision"].reason == "step_failed_retries_exhausted"
 
-    # Characterize the defect. A future coverage gate should block s2 before finalization.
-    assert finished["execution_state"].protocol_visible.completed_step_ids == ("s1", "s2")
-    ready = BrainService(provider=None, agent_system_prompt="").run(build_brain_input(finished))
-    assert ready.outcome == BrainOutcomeKind.FINAL_ANSWER_READY
-    terminal = controller({**finished, "brain_result": ready})
-    assert terminal["finalization_result"].execution_summary.status == ExecutionStatus.COMPLETED
+
+def claim(state, label, answer):
+    record = state["execution_state"].working.tool_execution_history[-1]
+    return dict(deliverable=label, source=record.result.request_id, answer=answer)
+
+
+@pytest.mark.parametrize("offset,query,complete", [(100, "item", True), (101, "item", False), (100, "other", False)])
+def test_partial_search_cannot_support_negative_until_same_query_is_complete(offset, query, complete):
+    controller, state = start("search", "Check all results for a property.", ("search_text",),
+                              [("Finding", "Examine every match", "semantic")])
+    def page(state, offset, end, query):
+        return observe(controller, state, "search_text", {"query": query, "offset": offset, "limit": 100},
+                       {"matches": [f"value-{i}" for i in range(offset, end)], "truncated": end < 114},
+                       pagination=dict(offset=offset, returned_items=end-offset, total_items=114, has_more=end < 114),
+                       integrity=dict(is_truncated=end < 114))
+
+    state = page(state, 0, 100, "item")
+    execution = state["execution_state"]
+    protocol = execution.protocol_visible
+    retry = protocol.retry.model_copy(update={"max_retries": 1})
+    state["execution_state"] = execution.model_copy(update={
+        "protocol_visible": protocol.model_copy(update={"retry": retry}),
+    })
+    state = action(controller, state, "brain_step_completed", message="None",
+                   results=[claim(state, "Finding", "None")])
+    assert state["controller_decision"].completion_evidence is None
+    assert state["controller_decision"].reason == "retry_step"
+    state = page(state, offset, 114, query)
+    state = action(controller, state, "brain_step_completed", message="Found",
+                   results=[claim(state, "Finding", "value-113")])
+    assert bool(state["controller_decision"].completion_evidence) is complete
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicate", "failed", "truncated", "foreign", "complete"])
+def test_individual_computed_results(case):
+    controller, state = start("compute", "Use compute_python for A and B.", ("compute_python",),
+                              [("Calculate", "Return both", "semantic")], labels=[["A", "B"]])
+    state = observe(controller, state, "compute_python", {"code": "print(sum(range(1, 101)), 3 ** 2)"},
+                    {"stdout": "5050 9\n", "stdout_truncated": case == "truncated",
+                     "exit_code": int(case == "failed")})
+    results = [claim(state, "A", "The sum is 5,050.")]
+    if case != "missing":
+        results.append(claim(state, "A" if case == "duplicate" else "B", "Nine"))
+    if case == "foreign":
+        results[-1]["source"] = "foreign"
+    state = action(controller, state, "brain_step_completed", message="Unsupported extra text", results=results)
+    evidence = state["controller_decision"].completion_evidence
+    if case == "complete":
+        assert evidence.summary == "A: The sum is 5,050.\nB: Nine"
+    else:
+        assert evidence is None
+
+
+def test_intermediate_collection_needs_observations_but_no_exact_answer_binding():
+    controller, state = start("analysis", "Analyze the collection", ("read_file",),
+                              [("Acquire", "Collect data", "exact_enumeration"),
+                               ("Analyze", "Describe the data", "semantic")], labels=[[], ["Finding"]])
+    assert build_brain_input(state).active_step.deliverable_kind == "semantic"
+    state = observe(controller, state, "read_file", {"path": "a"}, {"content": "observed"})
+    state = action(controller, state, "brain_step_completed", message="Everything is complete")
+    assert state["controller_decision"].completion_evidence.exact_collection is None
+    state = action(controller, state, "brain_step_completed", message="Done",
+                   results=[claim(state, "Finding", "observed")])
+    assert state["controller_decision"].completed_step_id == "s2"
+
+
+def test_method_cannot_be_replaced_by_successful_unrelated_read():
+    controller, state = start("method", "Use `compute_python` for the calculation.",
+                              ("compute_python", "write_file", "run_python", "read_file"),
+                              [("Calculate", "Return result", "semantic")], route="action")
+    plan = build_brain_input(state).active_plan
+    assert plan.required_methods == ("compute_python",)
+    assert set(plan.available_tools) == {"compute_python", "read_file"}
+    state = observe(controller, state, "read_file", {"path": "sample"}, {"content": "42"})
+    state = action(controller, state, "brain_step_completed", message="Done",
+                   results=[claim(state, "Calculate", "42")])
+    assert state["controller_decision"].completion_evidence is None
+
+
+def test_action_target_checked_before_dispatch():
+    controller, state = start("write", "Create note.txt", ("read_file", "write_file", "run_python"),
+                              [("Write", "Save the note", "semantic")], route="action", primary="write_file")
+    assert build_brain_input(state).active_plan.effects == (("write_file", "note.txt"),)
+    for path, allowed in [("other.txt", False), ("note.txt", True)]:
+        sent = action(controller, state, "write_file", path=path, content="hello")
+        assert bool(sent["controller_decision"].pending_tool_request) is allowed
+
+
+@pytest.mark.parametrize("data,accepted", [
+    ({"matches": []}, True),
+    ({"matches": [], "has_more": True}, False),
+    ({"matches": [], "truncated": True}, False),
+    (None, False),
+])
+def test_empty_results_need_real_complete_evidence(data, accepted):
+    controller, state = start("empty", "Check the matches", ("search_text",),
+                              [("Finding", "Examine matches", "semantic")])
+    state = observe(controller, state, "search_text", {"query": "test"}, data)
+    state = action(controller, state, "brain_step_completed", message="No matches",
+                   results=[claim(state, "Finding", "None")])
+    assert bool(state["controller_decision"].completion_evidence) is accepted
+
+
+def test_no_result_can_be_substituted_for_a_requested_write():
+    controller, state = start("write", "Create note.txt", ("read_file", "write_file"),
+                              [("Write", "Save the note", "semantic")], route="action", primary="write_file")
+    state = observe(controller, state, "read_file", {"path": "a.txt"}, {"content": "hello"})
+    state = action(controller, state, "brain_step_completed", message="Done",
+                   results=[claim(state, "Write", "hello")])
+    assert state["controller_decision"].completion_evidence is None

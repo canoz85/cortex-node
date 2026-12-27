@@ -81,3 +81,54 @@ def test_clarification_can_resolve_ambiguous_intent_but_cannot_override_info(pre
     result = PlannerService(provider=provider).run(request)
     assert result.outcome == expected
     assert len(provider.messages) == 1
+
+
+@pytest.mark.parametrize("request_text", [
+    "Summarize the files", "Do not write_file note.txt", "Create a file", "Explain how to create note.txt",
+    "Use compute_python to calculate a total", "Write a poem", "Create ../outside.txt",
+])
+def test_action_route_alone_never_grants_write(request_text):
+    request = planner_input()
+    request = request.model_copy(update={
+        "context": request.context.model_copy(update={"user_request": request_text}),
+        "capabilities": PlanningCapabilities(available_tools=("write_file", "compute_python", "run_python")),
+    })
+    provider = FakeProvider(plan("write_file", route="action"))
+    result = PlannerService(provider=provider).run(request)
+    assert result.proposed_plan is None
+    assert "write_file" not in provider.messages[0][0].available_tools
+
+
+def test_unavailable_explicit_method_reports_limitation_without_model_or_substitution():
+    request = planner_input()
+    request = request.model_copy(update={
+        "context": request.context.model_copy(update={"user_request": "Calculate with compute_python"}),
+        "capabilities": PlanningCapabilities(available_tools=("write_file", "run_python")),
+    })
+    provider = FakeProvider(plan("write_file", route="action"))
+    result = PlannerService(provider=provider).run(request)
+    assert not provider.messages
+    assert result.failure_category == PlanningFailureCategory.UNPLANNABLE
+    assert "compute_python" in result.message
+
+
+def test_controller_rejects_unavailable_requested_method_before_dispatch():
+    from core.protocol.controller import CortexController
+    from test_controller_planning import context, initial_input
+    ctrl = CortexController(10, planning_capabilities=PlanningCapabilities(
+        available_tools=("run_python", "write_file")))
+    decision = ctrl.decide(initial_input(context=context(text="Use compute_python for the result")))
+    assert decision.terminal and decision.reason == "required_method_unavailable"
+    assert "compute_python" in decision.failure_reason
+    assert decision.planning_request is decision.pending_tool_request is None
+
+
+def test_download_scope_uses_local_destination():
+    from core.planner_validation import requested_effects, effect_key
+    from core.protocol.models import ToolRequest
+    context = planner_input().context.model_copy(update={"user_request": "Download to report.png"})
+    effects = requested_effects(context)
+    assert effects == {("download_comfy_output_image", "report.png")}
+    call = ToolRequest(request_id="1", tool_name="download_comfy_output_image",
+                       arguments={"filename": "report.png", "save_path": "other.png"})
+    assert effect_key(call) not in effects

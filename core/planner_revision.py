@@ -24,6 +24,7 @@ def _definition(step: ExecutionStep) -> tuple:
         step.title,
         step.description,
         step.deliverable_kind,
+        step.deliverables,
         step.primary_tool if step.deliverable_kind == "exact_enumeration" else None,
         step.collection_target,
         step.input_refs,
@@ -90,5 +91,7 @@ def reconcile_revision(
         revision=accepted_plan.revision + 1,
         objective=proposal.objective,
         available_tools=proposal.available_tools,
+        required_methods=accepted_plan.required_methods,
+        effects=accepted_plan.effects,
         steps=reconciled_steps,
     )

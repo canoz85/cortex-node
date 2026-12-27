@@ -3,7 +3,7 @@
 import json
 import logging
 import re
-from copy import copy
+from copy import copy, deepcopy
 from functools import partial
 from typing import Callable
 
@@ -18,7 +18,7 @@ from core.brain_normalization import (
     normalize_brain_output, normalize_brain_usage, validate_native_call,
 )
 from core.protocol.enums import BrainOutcomeKind
-from core.protocol.models import BrainInput, BrainOutcome
+from core.protocol.models import BrainInput, BrainOutcome, SupportedResult
 from core.protocol.historical_inputs import INPUT_ERRORS
 from core.tool_call_guard import DuplicateSuccessfulCall, reject_duplicate_successful_calls
 from core.brain_inspection import EvidenceInspection, InspectionLimit, INSPECT_ACTION, INSPECTION_SCHEMA, MAX_INSPECTION_ROUNDS
@@ -905,6 +905,10 @@ def _resolve_authorized_tools(
         else ()
     )
 
+    step = brain_input.active_step
+    if step and step.deliverables is not None:
+        authorized_names = {name for name in authorized_names if name == step.primary_tool
+                            or not (definition := get_tool_definition(name)) or not definition.mutating}
     authorized_tools = registry.resolve(authorized_names & registry.names)
 
     return authorized_names, authorized_tools
@@ -1004,7 +1008,20 @@ class LangChainBrainProvider:
             inspection = EvidenceInspection(brain_input)
             inspection.bind_messages(provider_messages)
             native_tools = [_native_tool(tool) for tool in authorized_tools]
-            schemas = [*native_tools, *LIFECYCLE_ACTION_SCHEMAS, INSPECTION_SCHEMA, SEARCH_SCHEMA]
+            lifecycle = list(LIFECYCLE_ACTION_SCHEMAS)
+            step = brain_input.active_step
+            if step and step.deliverables and step.deliverable_kind == "semantic":
+                lifecycle[0] = deepcopy(lifecycle[0])
+                parameters = lifecycle[0]["function"]["parameters"]
+                parameters["properties"]["message"]["description"] = "Brief step summary. Put findings in results."
+                item = SupportedResult.model_json_schema()
+                item["properties"]["deliverable"]["enum"] = list(step.deliverables)
+                parameters["properties"]["results"] = {
+                    "type": "array", "items": item,
+                    "minItems": len(step.deliverables), "maxItems": len(step.deliverables),
+                }
+                parameters["required"].append("results")
+            schemas = [*native_tools, *lifecycle, INSPECTION_SCHEMA, SEARCH_SCHEMA]
             window = getattr(self.brain_llm, "num_ctx", None)
             if brain_input.active_step and brain_input.active_step.input_refs:
                 # Conservative estimate for the fixed instructions and native

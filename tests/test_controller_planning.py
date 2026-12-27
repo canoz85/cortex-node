@@ -332,7 +332,7 @@ def test_create_plan_and_no_plan_have_distinct_terminal_semantics():
     dispatch, request = authorize(ctrl)
     plan = ExecutionPlan(plan_id=f"{request.identity.execution_id}:plan", available_tools=("read_file",),
                          steps=(ExecutionStep(step_id="s", title="Work", description="Inspect files",
-                                              primary_tool="read_file"),))
+                                              deliverables=("Work",), primary_tool="read_file"),))
     accepted = ctrl.decide(result_input(dispatch, request, PlannerResult(
         outcome=PlannerOutcome.EXECUTION_PLAN, request_id=request.request_id, proposed_plan=plan,
     )))
@@ -419,7 +419,7 @@ def test_clarification_pause_resume_controller_lifecycle():
         available_tools=("read_file",),
         steps=(ExecutionStep(
             step_id="inspect",
-            title="Inspect the clarified target",
+            title="Inspect the clarified target", deliverables=("Inspect the clarified target",),
             description="Read the clarified target and report findings",
             primary_tool="read_file",
         ),),

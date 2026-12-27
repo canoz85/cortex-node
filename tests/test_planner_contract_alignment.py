@@ -24,7 +24,7 @@ from tools.registry import planning_capability_projection
 
 def proposal(count=1, tool="read_file"):
     return {"result": "PLAN_PROPOSED", "objective": "Inspect files", "steps": [
-        {"step_id": f"s{i}", "title": "Inspect files", "description": "Inspect files and summarize",
+        {"step_id": f"s{i}", "title": "Inspect files", "deliverables": [f"Finding {i}"], "description": "Inspect files and summarize",
          "deliverable_kind": "semantic", "primary_tool": tool, "dependencies": []}
         for i in range(count)
     ], "message": ""}
@@ -80,6 +80,8 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
     assert len(requests) == 1
     schema = requests[0]["format"]
     step = schema["$defs"]["SemanticStep"]
+    assert "deliverables" in step["required"]
+    assert step["properties"]["deliverables"]["type"] == "array"
     assert "primary_tool" not in step["required"]
     assert step["properties"]["primary_tool"]["anyOf"] == [
         {"type": "string", "enum": ["list_files", "read_file"]}, {"type": "null"},
@@ -269,7 +271,7 @@ def test_recorded_exact_failures_retry_with_info_route_and_producer_diagnostic()
         dispatch = ctrl.decide(result_input(dispatch, request, result, context=context))
         assert dispatch.decision_type == (Decision.DISPATCH_PLANNER if attempt == 1 else Decision.TERMINATE)
     assert dispatch.reason == "planning_retry_exhausted"
-    assert "write_file" in requests[0]["format"]["$defs"]["SemanticStep"]["properties"]["primary_tool"]["anyOf"][0]["enum"]
+    assert "write_file" not in json.dumps(requests[0]["format"])
     assert "write_file" not in json.dumps(requests[1]["format"])
 
 

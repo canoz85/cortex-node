@@ -477,9 +477,17 @@ def make_driver(tmp_path, request, kind, actions, summary, *, final_model=None):
         calls.append(tool_request.tool_name)
         yield
 
-    model = SequenceModel(*(native_action(name, args) for name, args in actions),
-                          native_action("brain_step_completed", {"message": summary}))
+    scripted = [native_action(name, args) for name, args in actions]
+    write_first = actions[0][0] == "write_file"
+    if write_first:
+        scripted.insert(1, native_action("brain_step_completed", {"message": "Created"}))
+    scripted.append(native_action("brain_step_completed", {"message": summary}))
+    model = SequenceModel(*scripted)
     plan = proposal(kind, request, "list_files" if kind == "exact_enumeration" else actions[0][0])
+    if write_first:
+        plan["steps"][0]["dependencies"] = ["write"]
+        plan["steps"].insert(0, {"step_id": "write", "title": "Create receipt", "description": "Write receipt",
+                                 "primary_tool": "write_file", "deliverable_kind": "semantic"})
     planner = PlannerService(provider=FakeProvider({**plan, "route": "action"}))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools),
                          agent_system_prompt="Execute the active step.")
@@ -497,12 +505,19 @@ def make_driver(tmp_path, request, kind, actions, summary, *, final_model=None):
     state = initial_state()
     planned = driver.turn(state, input_for(state))
     turn = driver.turn(planned.execution_state, input_for(planned.execution_state, planned.worker_result))
-    for name, _ in actions:
+    for index, (name, _) in enumerate(actions):
         assert turn.worker_result.tool_request.tool_name == name
         executed = driver.turn(turn.execution_state, input_for(turn.execution_state, turn.worker_result))
         assert executed.worker_result.success
         captured = integrate_tool_result(executed.execution_state, executed.decision, executed.worker_result)
+        if name == "write_file" or (kind == "semantic" and index == len(actions) - 1):
+            scripted[index + 1].tool_calls[0]["args"]["results"] = [{
+                "deliverable": "Create receipt" if write_first else request,
+                "source": executed.worker_result.request_id, "answer": summary if not write_first else "Created",
+            }]
         turn = driver.turn(captured, input_for(captured, executed.worker_result))
+        if name == "write_file":
+            turn = driver.turn(turn.execution_state, input_for(turn.execution_state, turn.worker_result))
     assert turn.worker_result.kind == BrainOutcomeKind.STEP_COMPLETED
     accepted = driver.turn(turn.execution_state, input_for(turn.execution_state, turn.worker_result))
     return driver, accepted, input_for, calls, model, runtime
@@ -580,7 +595,7 @@ def test_failed_binding_after_successful_mutation_never_retries_tools(tmp_path):
     assert failed.decision.terminal and failed.decision.reason == "exact_collection_unresolved"
     assert failed.decision.execution_status == ExecutionStatus.FAILED
     assert failed.decision.retry is None and failed.decision.pending_tool_request is None
-    assert calls == ["write_file", "list_files", "find_files"] and len(model.calls) == 4
+    assert calls == ["write_file", "list_files", "find_files"] and len(model.calls) == 5
     assert (tmp_path / "receipt.txt").read_text(encoding="utf-8") == "once"
     assert failed.worker_result.final_answer.startswith("Execution failed.")
 

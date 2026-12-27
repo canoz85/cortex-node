@@ -10,7 +10,101 @@ from types import MappingProxyType
 from typing import Mapping, Protocol
 
 from core.protocol.completion_identity import evidence_identity, requirement_scope, plan_validation_identity, eligible_records, accepted_step, binding_for
+from core.planner_validation import effect_key
 from core.protocol.models import CoverageAssessment, ResolvedCoverage, AcceptedRequirement
+
+
+def _complete_pages(records):
+    """Offsets must cover one consistent source, including the terminal page."""
+    streams = {}
+    for record in records:
+        result = record.result
+        flags, page = result.integrity, result.pagination
+        truncated = flags.is_truncated or flags.stdout_truncated or flags.stderr_truncated
+        data = result.data
+        if isinstance(data, dict):
+            truncated |= any(data.get(key) is True for key in (
+                "truncated", "is_truncated", "content_truncated", "stdout_truncated", "stderr_truncated", "has_more"))
+        if page is None:
+            if truncated:
+                return False
+            continue
+        if truncated and not page.has_more:
+            return False
+        target = {k: v for k, v in record.arguments.items() if k not in {"offset", "limit"}}
+        if page.offset != record.arguments.get("offset", 0):
+            return False
+        key = record.step_id, record.tool_name, json.dumps(target, sort_keys=True)
+        streams.setdefault(key, []).append(page)
+    for pages in streams.values():
+        end = 0
+        total = pages[0].total_items
+        for page in sorted(pages, key=lambda p: p.offset):
+            stop = page.offset + page.returned_items
+            if (page.total_items != total or page.offset != end or stop > total
+                    or page.has_more != (stop < total)):
+                return False
+            end = stop
+        if end != total:
+            return False
+    return True
+
+
+def _successful(record):
+    result = record.result
+    return (result.success and (not result.is_async_job or result.async_terminal)
+            and (not isinstance(result.data, dict) or result.data.get("exit_code", 0) == 0))
+
+
+def supported_summary(context, records):
+    """Check the actual completion claim, after any provider coverage check."""
+    plan, step = context.active_plan, context.active_step
+    usable = [r for r in records if _successful(r)]
+    if step.deliverable_kind == "semantic" and not _complete_pages(usable):
+        raise ValueError("Incomplete source evidence. Continue the same target without gaps before concluding.")
+    history = eligible_records(context.identity, plan, context.tool_execution_history)
+    if all(s == step or s.status == "completed" for s in plan.steps):
+        successful = [r for r in history if _successful(r)]
+        missing = set(plan.required_methods) - {r.tool_name for r in successful}
+        if missing:
+            raise ValueError("Missing successful requested method: " + ", ".join(sorted(missing)))
+        if plan.effects and set(plan.effects) - {effect_key(r) for r in successful}:
+            raise ValueError("Missing a successful authorized operation on its requested target.")
+    if step.deliverables is None or step.deliverable_kind == "exact_enumeration":
+        return None
+    if not step.deliverables:
+        if not usable:
+            raise ValueError("Supporting acquisition requires successful observations.")
+        return "Supporting observations acquired."
+    results = context.brain_result.results
+    if (len(results) != len(step.deliverables)
+            or {item.deliverable for item in results} != set(step.deliverables)):
+        raise ValueError("Provide one supported result for each requested deliverable.")
+    # Dependent analysis may cite the captured inputs of completed prerequisites.
+    prior = [r for r in history if r.step_id in step.depends_on_step_ids and _successful(r)]
+    if not _complete_pages(prior):
+        raise ValueError("A prerequisite has incomplete evidence.")
+    sources = usable + prior
+    answers, cited = {}, set()
+    for item in results:
+        matches = [r for r in sources if r.result.request_id == item.source]
+        if len(matches) != 1 or not item.answer.strip():
+            raise ValueError("Each deliverable needs an answer and an eligible successful source.")
+        record, = matches
+        data = record.result.data
+        if record.tool_name == "compute_python" and (
+                not isinstance(data, dict) or not isinstance(data.get("stdout"), str) or not data["stdout"].strip()):
+            raise ValueError("The computation produced no output.")
+        if data is None and not record.result.artifacts:
+            raise ValueError("The cited source has no captured evidence.")
+        cited.add(record.tool_name)
+        answers[item.deliverable] = item.answer.strip()
+    required = set(plan.required_methods) if len(plan.steps) == 1 else set()
+    if step.primary_tool in plan.required_methods or any(name == step.primary_tool for name, _ in plan.effects):
+        required.add(step.primary_tool)
+    if required - cited:
+        raise ValueError("Cite the requested operation's output.")
+    return "\n".join(f"{label}: {answers[label]}" for label in step.deliverables)
 
 
 def immutable(value):

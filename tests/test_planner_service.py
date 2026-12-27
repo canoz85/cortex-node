@@ -56,7 +56,7 @@ VALID = {
 def planner_input(**updates):
     plan = updates.pop("active_plan", None)
     request_context = updates.pop("context", None) or ExecutionContext(
-        user_request="create a file",
+        user_request="create note.txt",
         role=WorkerRole.PLANNER,
     )
 
@@ -199,8 +199,8 @@ def test_new_request_and_replan_each_generate_once():
 
     assert len(provider.messages) == 2
     assert [call[-1].content for call in planner.provider.messages] == [
-        "create a file",
-        "create a file",
+        "create note.txt",
+        "create note.txt",
     ]
 
 
@@ -613,7 +613,7 @@ def test_explicit_result_variants(
     result = service(
         FakeProvider(payload),
     ).run(
-        planner_input()
+        planner_input(context=ExecutionContext(user_request="Hello"))
     )
 
     assert result.outcome == outcome
@@ -745,7 +745,7 @@ def test_comfy_guidance_requires_action_route_authorization_and_relevant_request
         update={
             "capabilities": capabilities,
             "context": ExecutionContext(
-                user_request="Generate a cat image and save it.",
+                user_request="Generate an image of a cat and then download to cat.png",
                 role=WorkerRole.PLANNER,
             ),
         }
@@ -766,7 +766,7 @@ def test_comfy_guidance_requires_action_route_authorization_and_relevant_request
         update={
             "capabilities": capabilities,
             "context": ExecutionContext(
-                user_request="Generate a cat image and save it.",
+                user_request="Generate an image of a cat and then download to cat.png",
                 role=WorkerRole.PLANNER,
             ),
         }

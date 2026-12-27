@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from core.planner_contract import PlannerInvalidOutputError, PlannerProposal
 from core.planner_normalization import MAX_PROPOSED_STEPS, normalize_planner_proposal, planner_failure
-from core.planner_validation import authorized_plan_tools
+from core.planner_validation import authorized_plan_tools, requested_methods
 from core.planner_feedback import PLANNING_FEEDBACK_HEADER
 from core.protocol.models import HistoricalSource, PlanningRequest, PlannerResult
 from core.protocol.enums import PlanningFailureCategory, PlanningOperation
@@ -97,8 +97,14 @@ Respect capability limitations when defining outcomes.
 Never introduce implementation requirements that conflict
 with the available execution environment.
 
-Omit primary_tool for semantic steps unless the user
-explicitly specifies a tool.
+Set primary_tool for each requested mutation or explicit user method.
+Omit primary_tool for other semantic work.
+Keep mutations in their own step. Ask for clarification if a required effect
+or its target is ambiguous. Never substitute another method.
+List deliverables separately for every requested result, target and comparison,
+even within one step. Keep these labels unchanged on revision. For acquisition
+only, use semantic and deliverables=[] regardless of collection size. Use
+exact_enumeration only for one collection the user wants returned intact.
 
 - Ensure complete objective coverage before minimizing
   the number of steps. Every requested result, operation
@@ -173,7 +179,7 @@ running scripts requires explicit action intent. For a calculation alone, if no
 read-only capability can compute the exact result, return PLANNING_FAILED with
 the inferred inputs and reason. Never calculate it yourself.
 
-{{"result":"PLAN_PROPOSED","route":"info","objective":"requested outcome","steps":[{{"step_id":"s1","title":"outcome","description":"inputs, constraints and completion condition","deliverable_kind":"semantic","dependencies":[],"input_refs":[]}}],"message":""}}
+{{"result":"PLAN_PROPOSED","route":"info","objective":"requested outcome","steps":[{{"step_id":"s1","title":"outcome","description":"inputs, constraints and completion condition","deliverable_kind":"semantic","deliverables":["requested outcome"],"dependencies":[],"input_refs":[]}}],"message":""}}
 {exact_examples}
 - PLAN_PROPOSED: feasible runtime work. Give the objective and executable outcomes.
 - NO_PLAN_REQUIRED: conversation only. The message contains the direct answer.
@@ -280,6 +286,10 @@ class PlannerService:
 
         route = planner_input.planner_route
         authorized_tools = frozenset(authorized_plan_tools(planner_input))
+        unavailable = requested_methods(planner_input.context) - authorized_tools
+        if unavailable:
+            return planner_failure(planner_input.request_id, PlanningFailureCategory.UNPLANNABLE,
+                                   "Required method unavailable: " + ", ".join(sorted(unavailable)), route=route)
 
         try:
             capabilities = planning_capability_projection(authorized_tools)

@@ -168,6 +168,8 @@ class ExecutionStep(ImmutableProtocolModel):
     primary_tool: str | None = None
     # Older runtime/checkpoint steps retain semantic completion behavior.
     deliverable_kind: DeliverableKind = "semantic"
+    # Empty means supporting evidence only. None is an older, unbound step.
+    deliverables: tuple[str, ...] | None = None
     # Keep accepted selectors immutable, including across checkpoints.
     collection_target: tuple[tuple[str, TargetValue], ...] | None = None
     input_refs: tuple[str, ...] = ()
@@ -206,6 +208,8 @@ class ExecutionPlan(ImmutableProtocolModel):
     objective: str = ""
     steps: ExecutionStepList = Field(default_factory=tuple)
     available_tools: tuple[str, ...] | None = None
+    required_methods: tuple[str, ...] = ()
+    effects: tuple[tuple[str, str], ...] = ()
 
 
 class ExecutionCursor(ImmutableProtocolModel):
@@ -407,6 +411,14 @@ class BrainInput(ImmutableProtocolModel):
     coverage_assessment: CoverageAssessment | None = None
 
 
+class SupportedResult(ImmutableProtocolModel):
+    """One proposed finding and its checkable source, never trusted provenance."""
+
+    deliverable: str = Field(min_length=1)
+    answer: str = Field(min_length=1)
+    source: str = Field(min_length=1, description="Captured tool request_id")
+
+
 class StepCompletionEvidence(ImmutableProtocolModel):
     """Runtime-bound provenance for a semantic Brain completion claim."""
 
@@ -479,6 +491,7 @@ class BrainOutcome(ImmutableProtocolModel):
     tool_requests: tuple[ToolRequest, ...] | None = Field(default=None, min_length=2)
     replan_request: ReplanRequest | None = None
     completion_evidence: StepCompletionEvidence | None = None
+    results: tuple[SupportedResult, ...] = ()
     error_code: str | None = None
     usage: BrainUsage = Field(default_factory=BrainUsage)
     # Proposed status never selects an outcome.
@@ -490,6 +503,8 @@ class BrainOutcome(ImmutableProtocolModel):
 
     @model_validator(mode="after")
     def validate_payload_kinds(self) -> "BrainOutcome":
+        if self.results and self.outcome != BrainOutcomeKind.STEP_COMPLETED:
+            raise ValueError("Only completion can propose results")
         if self.tool_request is not None and self.tool_requests is not None:
             raise ValueError("single and batch ToolRequest payloads are exclusive")
         for payload, kind in (

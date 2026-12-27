@@ -19,6 +19,16 @@ from test_duplicate_successful_call import scoped_record
 from tools.registry import get_tool_definition
 
 
+def write_context(raw):
+    context = context_for()
+    step = context.active_step.model_copy(update={"primary_tool": "write_file"})
+    plan = context.active_plan.model_copy(update={
+        "steps": (step,), "effects": tuple(("write_file", call["args"]["path"])
+                                          for call in raw.tool_calls if call["name"] == "write_file"),
+    })
+    return context.model_copy(update={"active_plan": plan, "active_step": step})
+
+
 def writes(count=2):
     return native_batch(count, names=["write_file"] * count, args=[
         {"path": f"output-{index}.txt", "content": f"value-{index}"} for index in range(count)
@@ -37,7 +47,7 @@ def test_explicit_write_opt_in_is_accepted_at_all_boundaries(executables, count)
         argument_schema_for=schema_for,
     )
     assert len(normalized) == count and all(args["overwrite"] is True for args in normalized)
-    output, model = assert_boundaries(raw, tools, schema_for, accepted=True)
+    output, model = assert_boundaries(raw, tools, schema_for, accepted=True, context=write_context(raw))
     assert any("- write_file: up to 24" in message.content for message in model.calls[0])
     assert len(output.tool_requests) == count
 
@@ -54,7 +64,7 @@ def test_write_batch_limits_remain_enforced_at_all_boundaries(executables, monke
 def test_opted_in_writes_can_mix_with_read_only_tools(executables):
     raw = writes(3)
     raw.tool_calls[1].update(name="list_files", args={"path": "."})
-    assert_boundaries(raw, *executables, accepted=True)
+    assert_boundaries(raw, *executables, accepted=True, context=write_context(raw))
 
 
 @pytest.mark.parametrize("equivalent", [False, True])
@@ -96,8 +106,8 @@ def test_write_batch_executes_sequentially_and_keeps_workspace_enforcement(execu
     tools, schema_for = executables
     raw = writes()
     raw.tool_calls[0]["args"]["path"] = "../outside-write-batch.txt"
-    output, _ = assert_boundaries(raw, tools, schema_for, accepted=True)
-    context = context_for()
+    output, _ = assert_boundaries(raw, tools, schema_for, accepted=True, context=write_context(raw))
+    context = write_context(raw)
     state = state_for(context)
     controller = CortexController(24, argument_schema_for=schema_for)
     runtime = SerializedToolRuntimePort(tools)
@@ -119,13 +129,13 @@ def test_write_batch_executes_sequentially_and_keeps_workspace_enforcement(execu
 def test_successful_write_replay_rejects_whole_batch(executables):
     tools, schema_for = executables
     raw = writes()
-    context = context_for()
+    context = write_context(raw)
     record = scoped_record(context, "write_file", raw.tool_calls[0]["args"])
     context = context.model_copy(update={"tool_execution_history": (record,)})
     output = LangChainBrainProvider(brain_llm=SequenceModel(raw, raw, raw), executable_tools=tools).generate(context, ())
     assert output.kind == Kind.INVALID_OUTPUT and output.error_code == "duplicate_successful_call"
     assert output.tool_requests is None
-    accepted, _ = assert_boundaries(raw, tools, schema_for, accepted=True)
+    accepted, _ = assert_boundaries(raw, tools, schema_for, accepted=True, context=write_context(raw))
     state = state_for(context)
     state = state.model_copy(update={"working": state.working.model_copy(update={"tool_execution_history": (record,)})})
     decision = CortexController(24, argument_schema_for=schema_for).decide(input_for(state, accepted))
@@ -135,10 +145,23 @@ def test_successful_write_replay_rejects_whole_batch(executables):
 
 def test_opted_in_write_still_cannot_bypass_async_lifecycle(executables):
     tools, schema_for = executables
-    output, _ = assert_boundaries(writes(), tools, schema_for, accepted=True)
+    raw = writes()
+    output, _ = assert_boundaries(raw, tools, schema_for, accepted=True, context=write_context(raw))
     decision = CortexController(24, argument_schema_for=schema_for,
                                 async_submission_tool_names=("write_file",)).decide(
         input_for(state_for(context_for()), output),
     )
     assert decision.reason == "invalid_tool_batch:async_tool_not_batch_eligible"
     assert decision.pending_tool_request is None
+
+
+def test_unapproved_second_target_blocks_entire_batch_before_first_dispatch():
+    from test_brain_metadata_batch import injected_proposal
+    raw = writes()
+    context = write_context(raw)
+    raw.tool_calls[1]["args"]["path"] = "other.txt"
+    from tools.file_ops import WriteFileRequest
+    controller = CortexController(24, argument_schema_for=lambda _: WriteFileRequest)
+    decision = controller.decide(input_for(state_for(context), injected_proposal(raw)))
+    assert decision.reason == "unauthorized_effect"
+    assert decision.pending_tool_request is decision.tool_request_continuation is None

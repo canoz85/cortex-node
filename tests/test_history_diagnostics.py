@@ -29,8 +29,9 @@ def answer(text):
 
 @tool
 def compute_python(code: str) -> str:
-    """Synthetic capability, never executable in this replay."""
-    pytest.fail("unexpected tool execution")
+    """Return a synthetic derived result without executing any code."""
+    from core.models import ToolOutputEnvelope
+    return ToolOutputEnvelope(success=True, message="OK", data={"stdout": "private-reply"}).to_tool_output()
 
 
 class Replay(StructuredModel):
@@ -64,8 +65,15 @@ class Replay(StructuredModel):
         if not any(m.content.startswith("Active step:") for m in messages):
             return AIMessage(content="Done")
         self.brain_calls.append(messages)
+        if len(self.brain_calls) == 1:
+            return AIMessage(content="", tool_calls=[{
+                "id": "compute", "name": "compute_python", "args": {"code": "private-code"},
+            }])
+        view = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
+        row = json.loads(view.split("\n", 1)[1])["current_attempts"][-1]
         return AIMessage(content="", tool_calls=[{
-            "id": "done", "name": "brain_step_completed", "args": {"message": "private-reply"},
+            "id": "done", "name": "brain_step_completed", "args": {"message": "private-reply", "results": [{
+                "deliverable": "private-title", "answer": "private-reply", "source": row["request_id"]}]},
         }])
 
 
@@ -126,7 +134,7 @@ def test_normal_planner_clarification_is_not_duplicated(monkeypatch, tmp_path, c
 @pytest.mark.parametrize("full", [False, True])
 def test_valid_correction_projects_only_selected_sources_in_both_modes(monkeypatch, tmp_path, full):
     model, records, pending = replay(monkeypatch, tmp_path, "correct", full=full)
-    assert not pending and len(model.brain_calls) == 1
+    assert not pending and len(model.brain_calls) == 2
     first, rejected, retry, accepted, brain = records[:5]
     assert accepted["history"]["decision"] == "dispatch_brain" and accepted["history"]["error"] is None
     assert accepted["history"]["missing_required_steps"] == 0

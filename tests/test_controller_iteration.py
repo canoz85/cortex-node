@@ -23,6 +23,7 @@ from core.protocol.models import (
     PlanningCapabilities,
     ProtocolVisibleState,
     ToolRequest,
+    ToolExecutionRecord,
     ToolResult,
 )
 
@@ -180,31 +181,47 @@ def test_attached_execution_state_enforces_limit_without_legacy_steps():
     assert update["execution_state"].protocol_visible.cursor.controller_iteration == 2
 
 
+def supported_step(state, answer):
+    protocol = state.protocol_visible
+    step, plan = protocol.active_step, protocol.active_plan
+    record = ToolExecutionRecord(
+        execution_id=protocol.identity.execution_id, plan_id=plan.plan_id, plan_revision=plan.revision,
+        step_id=step.step_id, tool_name="read_file", arguments={"path": "a"},
+        result=ToolResult(request_id=step.step_id, success=True, message="OK", data=answer),
+    )
+    working = state.working.model_copy(update={"tool_execution_history": (*state.working.tool_execution_history, record)})
+    return state.model_copy(update={"working": working}), BrainResult(
+        outcome=BrainOutcome.STEP_COMPLETED, step_id=step.step_id, message=answer,
+        results=({"deliverable": step.title, "source": step.step_id, "answer": answer},),
+    )
+
+
 def test_last_authorized_step_completes_once_with_provenance_after_restore():
     controller = CortexController(2, planning_capabilities=PlanningCapabilities(available_tools=("read_file",)))
     state = _planned_state(controller)
     for step_id in ("step-1", "step-2"):
+        state, result = supported_step(state, f"Conclusion {step_id}")
         decision = controller.decide(build_controller_input({
             "execution_state": state, "context": CONTEXT,
-            "brain_result": BrainResult(outcome=BrainOutcome.STEP_COMPLETED,
-                                        step_id=step_id, message=f"Conclusion {step_id}"),
+            "brain_result": result,
         }))
         state = ExecutionState.model_validate_json(_apply(state, decision).model_dump_json())
     assert decision.terminal and decision.execution_status == ExecutionStatus.COMPLETED
     assert decision.cursor.controller_iteration == 2
     assert state.protocol_visible.completed_step_ids == ("step-1", "step-2")
     assert [item.summary for item in state.protocol_visible.completion_provenance] == [
-        "Conclusion step-1", "Conclusion step-2",
+        "Read the file: Conclusion step-1", "Inspect the contents: Conclusion step-2",
     ]
 
 
 def test_last_response_cannot_start_tools_or_finish_unfinished_plan():
     controller = CortexController(1, planning_capabilities=PlanningCapabilities(available_tools=("read_file",)))
     state = _planned_state(controller)
+    state, supported = supported_step(state, "First only")
     for result in (
         BrainResult(outcome=BrainOutcome.TOOL_REQUEST, step_id="step-1",
                     tool_request=ToolRequest(request_id="r", tool_name="read_file", arguments={"path": "a"})),
-        BrainResult(outcome=BrainOutcome.STEP_COMPLETED, step_id="step-1", message="First only"),
+        supported,
         BrainResult(outcome=BrainOutcome.FINAL_ANSWER, step_id="step-1"),
     ):
         decision = controller.decide(build_controller_input({
@@ -214,7 +231,7 @@ def test_last_response_cannot_start_tools_or_finish_unfinished_plan():
         assert decision.pending_tool_request is None
         assert decision.cursor.controller_iteration == 1
         if result.outcome == BrainOutcome.STEP_COMPLETED:
-            assert decision.completion_evidence.summary == "First only"
+            assert decision.completion_evidence.summary == "Read the file: First only"
 
 
 def test_limit_accepts_only_authorized_final_signal_and_preserves_coverage():

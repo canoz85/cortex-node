@@ -48,10 +48,11 @@ from .models import (
 from .completion_identity import (requirement_scope, evidence_identity, plan_validation_identity,
     eligible_records, completion_provenance_records, accepted_step, binding_for)
 from .historical_inputs import INPUT_ERRORS, HistoricalInputError, active_inputs, check_inputs
+from core.completion import supported_summary
 from core.planner_revision import RevisionRejection, reconcile_revision
 from core.planner_validation import (
     CollectionIntentError, PlanValidationError, first_ready_step, validate_collection_intent,
-    validate_direct_response_route, validate_execution_plan,
+    validate_direct_response_route, validate_execution_plan, permitted_call, requested_methods, authorized_plan_tools,
 )
 from core.planner_progress import build_planner_progress
 from core.planner_feedback import planner_retry_feedback
@@ -156,7 +157,8 @@ class CortexController:
             plan = decision.accepted_plan or controller_input.active_plan
             complete = plan is None or all(step.status == StepStatus.COMPLETED for step in plan.steps)
             if decision.terminal:
-                if decision.execution_status == ExecutionStatus.COMPLETED and not complete:
+                if not complete and (decision.execution_status == ExecutionStatus.COMPLETED
+                                     or decision.reason == "unfinished_deliverables"):
                     return self._terminate(controller_input.cursor, "max_steps")
                 return decision
             # A no-step Brain dispatch normally just signals finalization.
@@ -709,6 +711,10 @@ class CortexController:
             return self._terminate(controller_input.cursor, brain_result.error_code,
                                    failure_reason=INPUT_ERRORS.get(brain_result.error_code, brain_result.message))
 
+        if brain_result.outcome == BrainOutcome.FINAL_ANSWER:
+            plan = controller_input.active_plan
+            if plan and any(s.deliverables is not None and s.status != StepStatus.COMPLETED for s in plan.steps):
+                return self._terminate(controller_input.cursor, "unfinished_deliverables")
         if brain_result.outcome == BrainOutcome.STEP_COMPLETED:
             plan, active_step = self._validate_active_step(
                 controller_input, transition="completion provenance binding",
@@ -744,12 +750,21 @@ class CortexController:
                     accepted_plan=self._update_active_step_status(controller_input, StepStatus.FAILED),
                     failed_step_id=active_step.step_id, failure_reason=str(exc),
                 )
+            if not self._completion_permitted(controller_input):
+                return self._dispatch_brain(controller_input.cursor,
+                    reason="completion_coverage_rejected", next_step_id=active_step.step_id)
+            try:
+                summary = supported_summary(controller_input, records)
+            except ValueError as exc:
+                rejected = BrainResult(outcome=BrainOutcome.INVALID_OUTPUT, step_id=active_step.step_id,
+                                       error_code="completion_evidence_missing", message=str(exc))
+                return self._decide_step_failure(controller_input.model_copy(update={"brain_result": rejected}))
             bound = StepCompletionEvidence(
                 execution_id=controller_input.identity.execution_id,
                 plan_id=plan.plan_id,
                 plan_revision=plan.revision,
                 step_id=active_step.step_id,
-                summary=(semantic.summary if semantic is not None else brain_result.message)
+                summary=summary or (semantic.summary if semantic is not None else brain_result.message)
                 or "Step completed.",
                 tool_request_ids=tuple(record.result.request_id for record in records),
                 evidence_id=evidence_identity(records),
@@ -770,7 +785,7 @@ class CortexController:
             if any(step_id is not None and step_id != active_step.step_id for step_id in result_step_ids):
                 raise ValueError("brain outcome step does not match active step")
 
-        if brain_result.outcome in {BrainOutcome.STEP_COMPLETED, BrainOutcome.FINAL_ANSWER} and controller_input.active_step is not None:
+        if brain_result.outcome == BrainOutcome.FINAL_ANSWER and controller_input.active_step is not None:
             if not self._completion_permitted(controller_input):
                 return self._dispatch_brain(controller_input.cursor,
                     reason="completion_coverage_rejected", next_step_id=controller_input.active_step.step_id)
@@ -791,7 +806,7 @@ class CortexController:
                         and tool_request.tool_name not in plan.available_tools):
                     return self._terminate(controller_input.cursor, "tool_outside_plan_capabilities")
 
-                rejection = self._duplicate_call_rejection(controller_input, (tool_request,))
+                rejection = self._tool_call_rejection(controller_input, (tool_request,))
                 if rejection is not None:
                     return rejection
 
@@ -932,12 +947,13 @@ class CortexController:
 
         raise ValueError(f"Unsupported brain outcome: {brain_result.outcome}")
 
-    def _duplicate_call_rejection(self, context, requests):
+    def _tool_call_rejection(self, context, requests):
+        if any(not permitted_call(context.active_plan, context.active_step, call) for call in requests):
+            return self._terminate(context.cursor, "unauthorized_effect",
+                                   failure_reason="This operation or target was not authorized by the user.")
         if context.active_plan is None or context.active_step is None:
-            # Legacy async lifecycle inputs without accepted scope retain their
-            # existing policy; they cannot establish a step-local duplicate.
-            return None
-        self._validate_active_step(context, transition="tool duplicate guard")
+            return None  # Legacy polling inputs cannot establish a step-local duplicate.
+        self._validate_active_step(context, transition="tool authorization")
         try:
             reject_duplicate_successful_calls(
                 [(request.tool_name, request.arguments) for request in requests], context,
@@ -985,7 +1001,7 @@ class CortexController:
                 raise ValueError("batch_request_id_already_executed")
         except (ValueError, TypeError) as exc:
             return self._terminate(context.cursor, f"invalid_tool_batch:{exc}")
-        rejection = self._duplicate_call_rejection(context, requests)
+        rejection = self._tool_call_rejection(context, requests)
         if rejection is not None:
             return rejection
         continuation = ToolRequestContinuation(
@@ -1006,7 +1022,7 @@ class CortexController:
         )
 
     def _batch_dispatch(self, context, request, continuation, reason, *, consume=False):
-        rejection = self._duplicate_call_rejection(context, (request,))
+        rejection = self._tool_call_rejection(context, (request,))
         if rejection is not None:
             return rejection
         return ControllerDecision(
@@ -1562,6 +1578,10 @@ class CortexController:
     def _planning_dispatch(
         self, context: ControllerInput, request: PlanningRequest, reason: str,
     ) -> ControllerDecision:
+        unavailable = requested_methods(request.context) - authorized_plan_tools(request)
+        if unavailable:
+            return self._terminate(context.cursor, "required_method_unavailable",
+                                   failure_reason="Required method unavailable: " + ", ".join(sorted(unavailable)))
         planning_cursor = context.cursor.model_copy(
             update={
                 "phase": ExecutionPhase.REPLANNING if request.operation == PlanningOperation.REVISE else ExecutionPhase.PLANNING,
