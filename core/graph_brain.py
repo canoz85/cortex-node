@@ -1,0 +1,57 @@
+"""Thin LangGraph adapter for the typed Brain service."""
+
+from langchain_core.messages import AIMessage
+
+from core.brain import BrainService
+from core.brain_provider import LangChainBrainProvider
+from core.graph_node_helpers import response_with_usage
+from core.graph_authorization import require_brain_authorization
+from core.protocol.bridge import build_brain_input
+from core.state import AgentState
+
+
+def create_brain_node(
+    *, brain_llm, executable_tools, agent_system_prompt: str,
+    show_raw_llm: bool,
+    brain_service: BrainService | None = None,
+):
+    service = brain_service or BrainService(
+        provider=LangChainBrainProvider(
+            brain_llm=brain_llm, executable_tools=executable_tools,
+            show_raw_llm=show_raw_llm,
+        ),
+        agent_system_prompt=agent_system_prompt,
+    )
+
+    def brain_node(state: AgentState):
+        authorized_state = require_brain_authorization(state)
+        brain_input = build_brain_input(state)
+
+        outcome = service.run(brain_input)
+
+        execution_state = authorized_state
+        if brain_input.last_tool_result is not None:
+            execution_state = execution_state.model_copy(update={
+                "working": execution_state.working.model_copy(update={"last_tool_result": None}),
+            })
+
+        # Single-call transport stays unchanged. Batch transport is projected
+        # from each Controller authorization, never from the full proposal.
+        request = outcome.tool_request
+        response = AIMessage(
+            content=outcome.message,
+            tool_calls=[{
+                "name": request.tool_name, "args": request.arguments,
+                "id": request.request_id, "type": "tool_call",
+            }] if request is not None else [],
+            response_metadata={
+                "prompt_tokens": outcome.usage.prompt_tokens,
+                "completion_tokens": outcome.usage.completion_tokens,
+            },
+        )
+        return {
+            "brain_result": outcome, "execution_state": execution_state,
+            **response_with_usage(state, response),
+        }
+
+    return brain_node

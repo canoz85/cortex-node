@@ -1,91 +1,55 @@
-from langchain_core.messages import SystemMessage
-from langchain_ollama import ChatOllama
+"""Thin LangGraph adapter for the Planner service."""
 
-from core.graph_constants import RECENT_MESSAGE_WINDOW
-from core.graph_context import retrieval_message, rolling_summary_message, update_rolling_summary
-from core.graph_intents import planner_routing_decision, preferred_info_tool
-from core.graph_messages import latest_user_message, recent_messages
-from core.rag import WorkspaceRAG
+from core.graph_authorization import require_planner_authorization
+from core.graph_context import retrieval_message
+from core.planner import PlannerService
+from core.planner_provider import LangChainPlannerProvider
 from core.state import AgentState
-
-
-PLANNING_SYSTEM_PROMPT = """You are a strategic planner. Analyze the user's request and create a clear step-by-step plan.
-DO NOT take any actions yet. Just output:
-1. What needs to be done (list of 2-4 key tasks)
-2. File/tool sequence required
-3. Expected outcome
-
-Be concise. Format as a numbered list."""
 
 
 def create_planner_node(
     *,
-    planner_llm: ChatOllama,
-    rag_service: WorkspaceRAG,
+    planner_llm=None,
+    rag_service,
     rag_top_k: int,
+    show_raw_llm: bool = False,
+    planner_service: PlannerService | None = None,
+    planner_catalog_format: str = "v0",
 ):
-    def planner_node(state: AgentState):
-        """First pass: analyze prompt and create a plan WITHOUT taking actions."""
-        history = state.get("messages", [])
-        recent_history = recent_messages(history, RECENT_MESSAGE_WINDOW)
-        previous_summary = state.get("rolling_summary", "")
-        updated_summary = update_rolling_summary(
+    service = planner_service or PlannerService(
+        catalog_format=planner_catalog_format,
+        provider=LangChainPlannerProvider(
             planner_llm=planner_llm,
-            existing_summary=previous_summary,
-            recent_history=recent_history,
+            show_raw_llm=show_raw_llm,
+        ),
+        show_raw_llm=show_raw_llm,
+    )
+
+    def planner_node(state: AgentState):
+        authorized_request = require_planner_authorization(state)
+        retrieval_messages = []
+
+        def retrieve(user_request: str) -> tuple[str, ...]:
+            messages = retrieval_message(
+                rag_service,
+                user_request,
+                rag_top_k,
+            )
+            retrieval_messages.extend(messages)
+
+            return tuple(
+                message.content
+                for message in messages
+            )
+
+        result = service.run(
+            authorized_request,
+            retrieve=retrieve,
         )
 
-        latest_user_prompt = latest_user_message(history)
-        routing = planner_routing_decision(latest_user_prompt)
-        route = routing.route
-        preferred_tool = preferred_info_tool(latest_user_prompt)
-        plan_source = "synthetic"
-
-        if route == "info":
-            plan_text = f"Info query detected: call {preferred_tool} tool and report the result."
-        elif route == "clarify_domain":
-            plan_text = (
-                "Ambiguous domain detected: ask the user to choose SAP or Python before taking actions. "
-                "Do not call tools until clarified."
-            )
-        elif route == "casual":
-            plan_text = (
-                "Casual conversation detected: respond directly without tools. "
-                "Use conversation context for personal facts already shared and keep the reply brief."
-            )
-        elif route == "coding_discussion":
-            plan_text = (
-                "Coding discussion detected: answer directly unless a targeted tool becomes necessary. "
-                "Use conversation context, retrieved knowledge, and keep the reply concise."
-            )
-        elif route == "conversation":
-            plan_text = "Conversation detected: respond directly and briefly without tools unless the user asks for concrete action."
-        else:
-            retrieval_messages = retrieval_message(rag_service, latest_user_prompt, rag_top_k)
-            summary_message = rolling_summary_message(updated_summary)
-
-            pre_messages = [
-                SystemMessage(content=PLANNING_SYSTEM_PROMPT),
-                *retrieval_messages,
-                *summary_message,
-            ]
-
-            plan_response = planner_llm.invoke([*pre_messages, *recent_history])
-            plan_text = str(plan_response.content)
-            plan_source = "llm"
-
         return {
-            "plan": plan_text,
-            "planner_plan_source": plan_source,
-            "planner_route": route,
-            "planner_domain": routing.domain,
-            "planner_confidence": routing.confidence,
-            "planner_domain_enforced": routing.enforced,
-            "rolling_summary": updated_summary,
-            "steps": 0,
-            "last_tool_success": True,
-            "repeat_fail_count": 0,
-            "tool_text_retry_used": False,
+            "planner_result": result,
+            "retrieval_messages": retrieval_messages,
         }
 
     return planner_node
