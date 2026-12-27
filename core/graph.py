@@ -360,6 +360,7 @@ def build_app(
     planner_llm = chat_model_factory(model_planner, 0)
     planner_llm.reasoning = False
     brain_llm = chat_model_factory(model, 0)
+    brain_llm.reasoning = False
     verifier_llm = chat_model_factory(model_verifier, 0)
 
     direct_tool_runtime = (

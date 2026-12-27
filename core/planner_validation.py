@@ -15,11 +15,11 @@ INFO_REQUIRES_RUNTIME_EVIDENCE = (
 )
 EXACT_PRODUCER_REQUIRED = (
     "exact_enumeration requires an authorized primary_tool marked exact_enumeration. "
-    "Use semantic for derived findings and intermediate evidence."
+    "Set collection_target using target_fields when declared; otherwise omit it."
 )
 INVALID_COLLECTION_TARGET = (
-    "Specify collection_target only for exact_enumeration producers with target_fields. "
-    "Use the declared selectors, or {} for their defaults. Do not include pagination."
+    "For exact producers with target_fields, collection_target must be an object with the declared selectors "
+    "(or {} for defaults), excluding pagination. Otherwise omit collection_target."
 )
 
 
@@ -196,12 +196,16 @@ def validate_execution_plan(
     if not ceiling <= available or ceiling & unavailable:
         raise PlanValidationError("plan_capability_exceeds_controller_ceiling")
     validated = {}
-    for step in steps:
+    for index, step in enumerate(steps, start=1):
         if not step.title.strip() or not step.description.strip():
             raise PlanValidationError("proposed step titles and descriptions must be non-empty")
         if step.status != StepStatus.PENDING or step.attempt != 0:
             raise PlanValidationError("planner_authored_lifecycle_state")
-        validated[step.step_id] = bind_inputs(request, plan, validate_collection_intent(step))
+        try:
+            step = validate_collection_intent(step)
+        except CollectionIntentError as exc:
+            raise CollectionIntentError(f"Step {index}: {exc}") from exc
+        validated[step.step_id] = bind_inputs(request, plan, step)
         tool = step.primary_tool
         if tool is None:
             if not ceiling:

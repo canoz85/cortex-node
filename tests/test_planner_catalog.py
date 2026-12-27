@@ -7,7 +7,7 @@ import pytest
 
 import main
 from core.graph import build_app
-from core.planner import PLANNER_SYSTEM_PROMPT, PlannerService
+from core.planner import PLANNER_SYSTEM_PROMPT, PlannerService, exact_step_examples
 from core.protocol.controller import CortexController
 from core.protocol.models import PlanningCapabilities
 from test_planner_boundary_hardening import revision_context
@@ -81,6 +81,7 @@ def test_default_prompt_is_v0_and_v1_changes_only_catalog_and_effect_wording():
                           ensure_ascii=False, separators=(",", ":"))
     assert messages[0].content == PLANNER_SYSTEM_PROMPT.format(
         route="undetermined", available_capabilities=original, capability_guidance="",
+        exact_examples=exact_step_examples(planning_capability_projection(request.capabilities.available_tools)),
     )
     assert "Exclude every mutating=true capability" in messages[0].content
     compact, compact_result = render(request, catalog_format="v1")

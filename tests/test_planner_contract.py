@@ -56,6 +56,7 @@ def test_system_policy_exposes_only_semantic_proposal_outcomes():
         route="info",
         available_capabilities='[{"name":"list_files"}]',
         capability_guidance="",
+        exact_examples="",
     )
 
     assert "Canonical shape:" not in prompt
@@ -70,7 +71,7 @@ def test_system_policy_exposes_only_semantic_proposal_outcomes():
 
 def test_system_prompt_prefers_one_semantic_outcome_with_adaptive_evidence():
     prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
-    assert "Default to one semantic step" in prompt
+    assert "Default to one step" in prompt
     assert "Combine evidence acquisition and interpretation for the same outcome" in prompt
     assert "Brain chooses tools" in prompt
     assert "Brain can request replanning" in prompt
@@ -118,13 +119,14 @@ def test_executable_step_rejects_missing_deliverable_and_extra_arguments():
 def test_deliverable_schema_is_required_minimal_and_semantic():
     from core.planner_contract import authorized_planner_schema
     schema = authorized_planner_schema(("list_files", "find_files"), max_steps=4).model_json_schema()
-    step = schema["$defs"]["AuthorizedProposedStep"]
-    assert step["properties"]["deliverable_kind"]["enum"] == ["semantic", "exact_enumeration"]
-    assert "deliverable_kind" in step["required"]
-    assert set(step["properties"]) == {
-        "step_id", "title", "description", "primary_tool", "deliverable_kind", "dependencies", "collection_target",
-        "input_refs",
-    }
+    for name, kind in (("SemanticStep", "semantic"), ("ExactTargetStep", "exact_enumeration")):
+        step = schema["$defs"][name]
+        assert step["properties"]["deliverable_kind"]["const"] == kind
+        assert "deliverable_kind" in step["required"]
+        assert set(step["properties"]) == {
+            "step_id", "title", "description", "primary_tool", "deliverable_kind", "dependencies", "collection_target",
+            "input_refs",
+        }
     assert "Find the Snake UI implementation" in PLANNER_SYSTEM_PROMPT
     assert "Supporting discovery candidates are evidence" in PLANNER_SYSTEM_PROMPT
 

@@ -98,7 +98,8 @@ original authorized request.
 | Clarification resume | Same original request; prior question and latest answer in context; preserved restrictions apply. |
 | REVISE | Accepted base plan, bounded execution-progress projection, trigger/reason, retry and failure facts, and suggested constraints. |
 
-Capability names appear once in policy. Normalization applies the proposed
+The capability catalog lists each authorized name once. Brief exact-step examples
+reference up to two eligible producers from that catalog. Normalization applies the proposed
 mode within that ceiling. The request is not repeated in context JSON. Retrieval is not repeated
 there either. Base identity is available in the base plan without parallel
 `base_plan_id` / `base_revision` prompt keys. Raw execution history is represented
@@ -116,6 +117,31 @@ grouping by file type, is exact. Finding the Snake UI implementation, analyzing
 commit history and computing a table of exhaustive comparisons are semantic.
 Supporting discovery can supply evidence for any of these tasks.
 
+The provider binds an ordered union of step schemas built from the request's
+authorized registry entries. The envelope and mixed-plan support remain the same.
+
+| Step variant | `primary_tool` | `collection_target` |
+| --- | --- | --- |
+| Semantic | Optional authorized tool | Omitted or null |
+| Exact with selectors | Required eligible exact producer with target fields | Required object |
+| Exact without selectors | Required eligible exact producer without target fields | Omitted or null |
+
+Unavailable producer categories are omitted from the union. An empty capability
+ceiling allows only an empty steps array. The provider schema constrains
+`input_refs` to an empty array when the historical catalog is empty, or an item
+enum of the current runtime-issued references when history is available. The
+parsed field remains a string tuple so runtime validation can reject malformed
+historical selections with the existing historical-input diagnostics and
+affected-step bookkeeping.
+
+Structured validity establishes the declared step shape, producer eligibility
+and generation-time reference vocabulary. Semantic correctness still depends on
+Planner selecting the appropriate deliverable kind and collection scope for the
+human request. A structurally valid semantic step can misclassify a request for
+an exhaustive list. An exact step can likewise select the wrong eligible producer
+or an overly broad target. Normalization and Controller enforce registry selector
+validation, authorization, historical binding and exact collection ownership.
+
 For an exact step, both catalog formats expose the `exact_enumeration` flag on
 eligible producers. Planner must designate one of them in `primary_tool`. Registry
 output paths stay internal. If the card has `target_fields`, Planner must specify
@@ -132,10 +158,52 @@ for discovery. Multiple requests to such a producer make ownership ambiguous.
 
 Normalization and Controller validate the same contract. An incompatible producer
 or missing target returns structural feedback through the existing bounded Planner
-retry. Only an explicit corrected proposal can change the deliverable kind.
+retry. Provider-side shape errors identify the affected proposed step by its
+one-based ordinal and provide the applicable field requirement. Validation errors
+on a structured proposal declaring `info` preserve the read-only route for the
+retry. Feedback remains bounded and contains no previous rejected proposal text.
+Only an explicit corrected proposal can change the deliverable kind.
 The accepted step freezes effective selectors, including defaults. Producer and
 target changes are material revisions for unfinished exact steps. Completed steps
 keep their accepted definitions.
+
+### Structured output contract verification
+
+Execution `4958f87a5912` originally returned an exact step without its producer or
+target twice. The second attempt also placed `find_files` in `input_refs`. Those
+proposals passed the old provider schema and failed shared collection validation.
+Replaying the original responses through the corrected provider with an offline
+HTTP transport rejects both at the structured boundary. The first retry preserves
+`info`, and the second failure exhausts the existing episode budget.
+
+The installed Ollama 0.40.16 llama.cpp schema converter generated the three
+branches, including required exact fields and the empty-array or historical-ID
+grammar for `input_refs`. It emitted a mixed step union. Verification used
+LangChain Ollama 1.1.0, Ollama Python 0.6.2, LangChain Core 1.3.3 and Pydantic
+2.13.4 without inference. The previously investigated `if`/`then` schema did not
+change the installed converter's grammar.
+
+Offline size comparison uses the two recorded request catalogs and the local
+Gemma4:26b GGUF vocabulary and merges with Gemma space normalization. Counts sum
+message contents individually. Schema counts use compact JSON and are separate
+from prompt counts because the schema travels in the `format` parameter. Provider
+chat framing and caching are excluded.
+
+| Surface | Attempt 1 before | After | Attempt 2 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Prompt tokens (offline estimate) | 3,197 | 3,309 | 2,840 | 2,962 |
+| Prompt UTF-8 bytes | 15,635 | 16,118 | 13,887 | 14,393 |
+| Schema tokens (offline estimate) | 811 | 1,265 | 758 | 1,212 |
+| Schema UTF-8 bytes | 3,423 | 5,194 | 3,237 | 5,008 |
+| Grammar UTF-8 bytes | 5,449 | 9,132 | 5,203 | 8,886 |
+
+The focused offline suite passed 365 tests, with five baseline failures and one
+skip. The wider suite (excluding `tests/live`) passed 2,305 tests, with the same
+23 failing test IDs and three skips as the baseline of 2,292 passing tests.
+Regression coverage includes mixed plans, both exact producer categories,
+authorization filtering, genuine historical references and historical correction
+guards. Test and replay diagnostics used isolated destinations. The production
+raw LLM log retained its original SHA-256 digest.
 
 ## Removed paths
 

@@ -167,11 +167,21 @@ TOOL_DEFINITIONS = (
             use_when="Read a known knowledge-relative text document directly.",
             avoid_when="The target belongs to the workspace or still requires topic-based discovery.")),
     ToolDefinition("compute_python", "general", mutating=False, enabled_by_default=False,
-        planning=CapabilitySemantics("Compute exact results from supplied data in isolated read-only WASI Python",
+    planning=CapabilitySemantics(
+        "Compute exact results from supplied data in isolated read-only WASI Python",
         ("code: inline Python source, print the result",),
         ("stdout, stderr, exit_code, elapsed_ms",),
         ("Standard library only, no host files or network, fixed clocks and predictable randomness",
-         "16 KiB source and stdout, 4 KiB stderr, 64 MiB memory, 2 seconds"))),
+         "16 KiB source and stdout, 4 KiB stderr, 64 MiB memory, 2 seconds"),
+        use_when=(
+            "Perform verified calculations, test hypotheses and validate algorithms. "
+            "Use deterministic operation counts or analytical reasoning for complexity analysis."
+        ),
+        avoid_when=(
+            "Never benchmark using guest clocks such as time.time() or perf_counter(). "
+            "Guest clocks are fixed. Printing an assertion does not verify its correctness."
+        ),
+    )),
     ToolDefinition("run_python", "workspace", mutating=True, enabled_by_default=True, planning=CapabilitySemantics(
         "Run an existing workspace Python script", ("path: required .py script",),
         ("exit_code, stdout, stderr",), ("Script-defined side effects; exit success does not prove task success",))),

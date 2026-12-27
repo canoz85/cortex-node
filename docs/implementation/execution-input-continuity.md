@@ -38,7 +38,10 @@ retrieval service, file lookup or evidence archive is involved.
 3. Planner sees each message once as `{"ref": ..., "role": ..., "content": ...}`
    in the existing context block for both catalog formats. It selects refs on
    each proposed step in delivery order. `input_refs: []` means no prior input.
-   Omission defaults to empty for compatibility. The proposal schema has no
+   Omission defaults to empty for compatibility. The provider wire schema limits
+   selections to the available refs, or an empty array when none exist. The
+   runtime still validates the parsed string tuple and issues the same correction
+   diagnostics for invalid declarations. The proposal schema has no
    binding, hash, offset, role or historical payload field. Describe the work
    and constraints without copying the inputs.
 4. Shared validation resolves the selection against the authorized snapshot.

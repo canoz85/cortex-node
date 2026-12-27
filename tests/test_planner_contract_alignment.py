@@ -8,15 +8,18 @@ import pytest
 from langchain_ollama import ChatOllama
 from ollama._types import ChatRequest
 
-from core.planner import PlannerMessage, PlannerService
-from core.planner_contract import PlannerInvalidOutputError, PlannerProposal
+from core.planner import PlannerMessage, PlannerService, exact_step_examples
+from core.planner_contract import PlannerInvalidOutputError, PlannerProposal, authorized_planner_schema
 from core.planner_feedback import PLANNING_FEEDBACK_HEADER, planner_retry_feedback
 from core.planner_normalization import MAX_PROPOSED_STEPS, normalize_planner_proposal
 from core.planner_provider import LangChainPlannerProvider, _extract_planner_proposal
 from core.protocol.enums import ControllerDecisionType as Decision, PlannerOutcome, PlanningFailureCategory
-from core.protocol.models import PlannerResult
-from test_controller_planning import authorize, controller, result_input
+from core.protocol.controller import CortexController
+from core.protocol.historical_inputs import check_inputs, source_for
+from core.protocol.models import ExecutionContext, PlannerResult, PlanningCapabilities
+from test_controller_planning import authorize, controller, initial_input, result_input
 from test_planner_service import FakeProvider, planner_input
+from tools.registry import planning_capability_projection
 
 
 def proposal(count=1, tool="read_file"):
@@ -76,7 +79,7 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
             provider.generate(messages)
     assert len(requests) == 1
     schema = requests[0]["format"]
-    step = schema["$defs"]["AuthorizedProposedStep"]
+    step = schema["$defs"]["SemanticStep"]
     assert "primary_tool" not in step["required"]
     assert step["properties"]["primary_tool"]["anyOf"] == [
         {"type": "string", "enum": ["list_files", "read_file"]}, {"type": "null"},
@@ -116,7 +119,7 @@ def test_no_authorized_tools_allows_direct_response_but_no_executable_steps():
     assert result.message == "Hello"
     schema = requests[0]["format"]
     assert schema["properties"]["steps"]["maxItems"] == 0
-    assert "AuthorizedProposedStep" not in schema["$defs"]
+    assert "SemanticStep" not in schema["$defs"]
     provider, requests = ollama_provider(proposal())
     with pytest.raises(PlannerInvalidOutputError, match="without authorized tools"):
         provider.generate((PlannerMessage("system", "Plan"),))
@@ -236,3 +239,154 @@ def test_retry_feedback_passes_structural_errors_and_excludes_exception_details(
     ))
     assert "Traceback" not in diagnostic.message and "private rejected proposal" not in diagnostic.message
     assert len(diagnostic.message) <= 240
+
+
+def test_recorded_exact_failures_retry_with_info_route_and_producer_diagnostic():
+    question = "List all Python files in the workspace."
+    payload = {"result": "PLAN_PROPOSED", "route": "info", "objective": question, "steps": [{
+        "step_id": "s1", "title": "List all Python files",
+        "description": "Search the workspace recursively for all files ending with the .py extension.",
+        "deliverable_kind": "exact_enumeration", "dependencies": [], "input_refs": [],
+    }]}
+    second = deepcopy(payload)
+    second["steps"][0].update(title="Identify all Python files", input_refs=["find_files"])
+    ctrl = CortexController(24, planning_capabilities=PlanningCapabilities(
+        available_tools=("find_files", "read_file", "write_file"),
+    ))
+    context = ExecutionContext(user_request=question)
+    dispatch = ctrl.decide(initial_input(context=context))
+    provider, requests = ollama_provider(payload, second)
+    service = PlannerService(provider=provider)
+    for attempt in (1, 2):
+        request = dispatch.planning_request
+        assert request.attempt == attempt
+        result = service.run(request)
+        assert result.failure_category == PlanningFailureCategory.INVALID_OUTPUT
+        assert result.planner_route == "info" and result.proposed_plan is None
+        feedback = planner_retry_feedback(result)
+        assert feedback.message.startswith("Step 1: exact_enumeration requires an authorized primary_tool")
+        assert "collection_target" in feedback.message
+        dispatch = ctrl.decide(result_input(dispatch, request, result, context=context))
+        assert dispatch.decision_type == (Decision.DISPATCH_PLANNER if attempt == 1 else Decision.TERMINATE)
+    assert dispatch.reason == "planning_retry_exhausted"
+    assert "write_file" in requests[0]["format"]["$defs"]["SemanticStep"]["properties"]["primary_tool"]["anyOf"][0]["enum"]
+    assert "write_file" not in json.dumps(requests[1]["format"])
+
+
+@pytest.mark.parametrize("tools,expected", [
+    ((), set()),
+    (("read_file",), {"SemanticStep"}),
+    (("read_file", "find_files"), {"SemanticStep", "ExactTargetStep"}),
+    (("source_list",), {"SemanticStep", "ExactUnscopedStep"}),
+    (("search_text", "source_list", "read_file"), {"SemanticStep", "ExactTargetStep", "ExactUnscopedStep"}),
+])
+def test_schema_and_examples_follow_authorized_categories(tools, expected):
+    schema = authorized_planner_schema(tools, max_steps=4).model_json_schema()
+    reordered = authorized_planner_schema(tuple(reversed(tools)) + tools, max_steps=4).model_json_schema()
+    assert json.dumps(schema) == json.dumps(reordered)
+    assert set(schema["$defs"]) - {"PlannerProposalResultType"} == expected
+    examples = exact_step_examples(planning_capability_projection(tools))
+    rows = [json.loads(line) for line in examples.splitlines()[1:]]
+    assert len(rows) == len(expected - {"SemanticStep"})
+    for step in rows:
+        assert step["primary_tool"] in tools
+        authorized_planner_schema(tools, max_steps=4).model_validate({
+            "result": "PLAN_PROPOSED", "steps": [dict(step, step_id="example", title="Example", description="Example")],
+        })
+    for name in expected:
+        variant = schema["$defs"][name]
+        assert variant["additionalProperties"] is False
+        assert list(variant["properties"]).index("deliverable_kind") < list(variant["properties"]).index("primary_tool")
+        assert variant["properties"]["input_refs"]["maxItems"] == 0
+        if name != "SemanticStep":
+            assert "primary_tool" in variant["required"]
+        assert ("collection_target" in variant["required"]) == (name == "ExactTargetStep")
+
+
+def test_mixed_plan_binds_real_historical_refs_and_preserves_invalid_ref_feedback():
+    request = planner_input(planner_route="info")
+    identity = request.identity.model_copy(update={"session_id": "fixture"})
+    texts = ("src\r\n", "Previous claim")
+    sources = tuple(source_for(identity, f"msg_fixture_{index}", role, text)
+                    for index, (role, text) in enumerate(zip(("user", "assistant"), texts)))
+    request = request.model_copy(update={"identity": identity, "capabilities": PlanningCapabilities(
+        available_tools=("read_file", "find_files", "source_list", "write_file"),
+    ), "context": request.context.model_copy(update={"recent_history": texts, "history_sources": sources})})
+    payload = proposal(3, tool=None)
+    payload["route"] = "info"
+    payload["steps"][0].update(deliverable_kind="exact_enumeration", primary_tool="find_files",
+                               collection_target={"path": "src", "pattern": "*.py"}, input_refs=[sources[0].ref])
+    payload["steps"][1].update(dependencies=["s0"], input_refs=[sources[1].ref, sources[0].ref])
+    payload["steps"][2].update(deliverable_kind="exact_enumeration", primary_tool="source_list")
+    invalid = deepcopy(payload)
+    invalid["steps"][1]["input_refs"] = ["find_files"]
+    omitted = deepcopy(payload)
+    omitted["steps"][1]["input_refs"] = []
+    provider, requests = ollama_provider(payload, invalid, omitted)
+    service = PlannerService(provider=provider)
+    plan = service.run(request).proposed_plan
+    assert plan is not None
+    assert plan.steps[0].collection_target == (("path", "src"), ("pattern", "*.py"), ("recursive", True))
+    assert [text for _, text in check_inputs(identity, request.context, plan, plan.steps[1])] == list(reversed(texts))
+    assert plan.steps[2].collection_target is None
+    for name in ("SemanticStep", "ExactTargetStep", "ExactUnscopedStep"):
+        schema = requests[0]["format"]["$defs"][name]["properties"]["input_refs"]
+        assert schema["items"]["enum"] == sorted(source.ref for source in sources)
+    refs = tuple(source.ref for source in sources)
+    names = tuple(plan.available_tools)
+    assert json.dumps(authorized_planner_schema(names, max_steps=4, historical_refs=refs).model_json_schema()) == json.dumps(
+        authorized_planner_schema(names, max_steps=4, historical_refs=tuple(reversed(refs))).model_json_schema()
+    )
+    failure = service.run(request)
+    feedback = planner_retry_feedback(failure)
+    assert feedback.code == "historical_input"
+    assert failure.input_step_ids == ("s0", "s1")
+    retry = request.model_copy(update={"attempt": 2, "feedback": feedback, "input_step_ids": failure.input_step_ids})
+    assert planner_retry_feedback(service.run(retry)).code == "historical_input"
+
+
+def test_empty_history_rejects_nonempty_refs_in_runtime_without_losing_correction_guard():
+    payload = proposal(tool=None)
+    payload["steps"][0]["input_refs"] = ["find_files"]
+    provider, _ = ollama_provider(payload)
+    result = PlannerService(provider=provider).run(planner_input(planner_route="info"))
+    assert planner_retry_feedback(result).code == "historical_input"
+    assert result.input_step_ids == ("s0",)
+
+
+@pytest.mark.parametrize("tool,target", [("find_files", None), ("source_list", {}), ("read_file", {})])
+def test_exact_branch_rejects_incompatible_producer_or_target_with_step_ordinal(tool, target):
+    request = planner_input(planner_route="info").model_copy(update={"capabilities": PlanningCapabilities(
+        available_tools=("read_file", "find_files", "source_list"),
+    )})
+    payload = proposal(2, tool=None)
+    payload["steps"][1].update(deliverable_kind="exact_enumeration", primary_tool=tool, collection_target=target)
+    provider, _ = ollama_provider(payload)
+    result = PlannerService(provider=provider).run(request)
+    feedback = planner_retry_feedback(result)
+    assert result.proposed_plan is None and feedback.message.startswith("Step 2: ")
+    assert ("primary_tool" if tool == "read_file" else "collection_target") in feedback.message
+
+
+def test_missing_exact_category_does_not_downgrade_or_grant_action_route():
+    request = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=("read_file",))})
+    payload = proposal(tool="read_file")
+    payload["route"] = "action"
+    payload["steps"][0]["deliverable_kind"] = "exact_enumeration"
+    provider, _ = ollama_provider(payload)
+    result = PlannerService(provider=provider).run(request)
+    assert result.proposed_plan is None and result.planner_route is None
+    assert "PLANNING_FAILED" in planner_retry_feedback(result).message
+
+
+def test_producer_specific_selectors_remain_subject_to_normalization():
+    request = planner_input(planner_route="info").model_copy(update={"capabilities": PlanningCapabilities(
+        available_tools=("find_files",),
+    )})
+    payload = proposal(tool="find_files")
+    payload["steps"][0].update(deliverable_kind="exact_enumeration", collection_target={"limit": 1})
+    provider, _ = ollama_provider(payload)
+    result = PlannerService(provider=provider).run(request)
+    assert result.proposed_plan is None
+    assert result.message.startswith("Planner proposal is invalid: Step 1:")
+    assert "excluding pagination" in planner_retry_feedback(result).message

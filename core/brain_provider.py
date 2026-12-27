@@ -931,7 +931,16 @@ def _batch_guidance(authorized_tools, *, argument_schema_for: Callable[[str], ty
             continue
         lines.append(f"- {name}: up to {limit}")
     if lines:
-        lines.insert(0, f"Independent multiple calls allowed (up to {MAX_BATCH_CALLS} total; tools may be mixed):")
+        lines.insert(
+            0,
+            f"Prefer multiple independent calls in one response "
+            f"when useful (up to {MAX_BATCH_CALLS} total; tools may be mixed):"
+        )
+        lines.append(
+            "For example, when multiple files must be read and their paths "
+            "are known, request independent reads together when feasible. "
+            "Use smaller batches when necessary to manage evidence size."
+        )
     lines.append("All other tools and lifecycle actions require one call." if lines
                  else "All tools and lifecycle actions require one call.")
     return "\n".join(lines)

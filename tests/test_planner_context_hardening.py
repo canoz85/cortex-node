@@ -326,7 +326,7 @@ def test_nonempty_history_clarification_and_suggestions_are_preserved():
 
 
 def test_runtime_semantics_do_not_promise_exclusive_tools_or_complete_evidence():
-    assert "Omit primary_tool unless" in PLANNER_SYSTEM_PROMPT
+    assert "Omit primary_tool for semantic steps unless" in PLANNER_SYSTEM_PROMPT
     assert "bounded prior tool evidence" in PLANNER_SYSTEM_PROMPT
     assert "prior accepted semantic results are not\n  automatically projected" in PLANNER_SYSTEM_PROMPT
     assert "Dependencies express prerequisites" in PLANNER_SYSTEM_PROMPT

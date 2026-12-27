@@ -18,7 +18,18 @@ from core.tool_call_guard import DUPLICATE_SUCCESSFUL_CALL
 from core.source_evidence import derive_source_observations
 
 BRAIN_OUTPUT_PROTOCOL = """
-BRAIN NATIVE CALL CONTRACT: Return one native action: an authorized executable tool, brain_search_evidence, brain_inspect_evidence, or brain_step_completed, brain_step_failed, brain_replan_requested.
+BRAIN NATIVE CALL CONTRACT:
+Return exactly one native response containing either:
+- One authorized executable tool call.
+- Multiple independent executable tool calls permitted by the batch guidance.
+- One brain_search_evidence or brain_inspect_evidence call.
+- One lifecycle call: brain_step_completed, brain_step_failed, or brain_replan_requested.
+
+Prefer batching independent calls when their arguments are already known
+and their combined results can be handled within the available context.
+Never batch dependent operations or combine executable calls with
+inspection or lifecycle actions.
+
 Put arguments in native calls and leave content empty.
 Do not return JSON outcome envelopes, textual lifecycle outcomes, or function-call syntax.
 """
