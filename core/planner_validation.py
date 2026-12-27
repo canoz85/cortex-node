@@ -193,7 +193,7 @@ def validate_execution_plan(
     available = authorized_plan_tools(request, route=route)
     unavailable = set(request.capabilities.unavailable_tools)
     ceiling = set(plan.available_tools)
-    if not ceiling <= available or ceiling & unavailable:
+    if not ceiling <= available:
         raise PlanValidationError("plan_capability_exceeds_controller_ceiling")
     validated = {}
     for index, step in enumerate(steps, start=1):

@@ -1,11 +1,6 @@
 from tools.registry import TOOL_DEFINITIONS
 
 MAX_REASONING_STEPS = 24
-MAX_SUMMARY_TURNS = 6
-MAX_SUMMARY_CHARS = 4000
-
-ANSI_BLUE = "\033[34m"
-ANSI_RESET = "\033[0m"
 
 SYSTEM_PROMPT_TEMPLATE="""
 You are CortexNode Brain, an execution worker selecting the active step's next action.
@@ -44,16 +39,5 @@ Sandbox workspace: {workspace_dir}
 Knowledge folder: {knowledge_dir}
 """
 
-
-BASE_GENERAL_TOOLS = {entry.name for entry in TOOL_DEFINITIONS if entry.family == "general"}
-COMFY_TOOLS = {entry.name for entry in TOOL_DEFINITIONS if entry.family == "comfy"}
-
-# Map domains and routes to allowed tool categories
-DOMAIN_TOOL_MAP = {
-    "workspace": {entry.name for entry in TOOL_DEFINITIONS if entry.family == "workspace"}
-    | BASE_GENERAL_TOOLS | COMFY_TOOLS,
-    "sap": {entry.name for entry in TOOL_DEFINITIONS if entry.family == "sap"} | BASE_GENERAL_TOOLS,
-    "general": BASE_GENERAL_TOOLS | COMFY_TOOLS,
-}
 
 MUTATING_TOOLS = {entry.name for entry in TOOL_DEFINITIONS if entry.mutating}

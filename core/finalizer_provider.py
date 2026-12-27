@@ -259,58 +259,54 @@ class LangChainFinalAnswerRenderer:
             ),
         ]
 
-        try:
-            response = self._llm.invoke(messages)
-            add_response_usage(response, worker="finalizer")
-            log_llm_exchange(
-                worker="finalizer",
-                operation="render",
-                messages=messages,
-                response=response,
-                execution_id=summary.execution_id,
-                enabled=self.show_raw_llm,
+        response = self._llm.invoke(messages)
+        add_response_usage(response, worker="finalizer")
+        log_llm_exchange(
+            worker="finalizer",
+            operation="render",
+            messages=messages,
+            response=response,
+            execution_id=summary.execution_id,
+            enabled=self.show_raw_llm,
+        )
+
+        if (
+            getattr(response, "tool_calls", None)
+            or getattr(response, "invalid_tool_calls", None)
+        ):
+            raise ValueError(
+                "Final answer provider returned tool calls; "
+                "plain text required"
             )
 
+        content = getattr(response, "content", None)
+
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(
+                "Final answer provider returned invalid content"
+            )
+
+        text = content.strip()
+
+        for name in (
+            "brain_step_completed",
+            "brain_step_failed",
+            "brain_replan_requested",
+        ):
+            # Reject an explicit control response; never extract its
+            # arguments or reinterpret it as an answer.
             if (
-                getattr(response, "tool_calls", None)
-                or getattr(response, "invalid_tool_calls", None)
+                text == name
+                or (
+                    text.startswith(name)
+                    and text[len(name):]
+                    .lstrip()
+                    .startswith(("{", "("))
+                )
             ):
                 raise ValueError(
-                    "Final answer provider returned tool calls; "
-                    "plain text required"
+                    "Final answer provider returned "
+                    "lifecycle control text"
                 )
-
-            content = getattr(response, "content", None)
-
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError(
-                    "Final answer provider returned invalid content"
-                )
-
-            text = content.strip()
-
-            for name in (
-                "brain_step_completed",
-                "brain_step_failed",
-                "brain_replan_requested",
-            ):
-                # Reject an explicit control response; never extract its
-                # arguments or reinterpret it as an answer.
-                if (
-                    text == name
-                    or (
-                        text.startswith(name)
-                        and text[len(name):]
-                        .lstrip()
-                        .startswith(("{", "("))
-                    )
-                ):
-                    raise ValueError(
-                        "Final answer provider returned "
-                        "lifecycle control text"
-                    )
-
-        except Exception:
-            raise
 
         return text

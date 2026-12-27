@@ -106,14 +106,6 @@ def _build_tools(
     return tool_list_factory(workspace_root, knowledge_root, rag_service, model)
 
 
-def _tool_names(tools: list[Any]) -> frozenset[str]:
-    return frozenset(
-        tool.name
-        for tool in tools
-        if isinstance(getattr(tool, "name", None), str) and tool.name
-    )
-
-
 class TurnStopCallback(BaseCallbackHandler):
     """Interrupt synchronous Ollama generation at the next streamed chunk."""
 

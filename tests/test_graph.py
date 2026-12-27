@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import core.graph as graph_module
 import main as cli
-from core.graph import _build_tools, _load_sap_system_prompt, _tool_names, build_app
+from core.graph import _build_tools, _load_sap_system_prompt, build_app
 from core.protocol.enums import ControllerDecisionType, ExecutionPhase, ExecutionStatus, WorkerRole
 from core.protocol.models import (
     ControllerDecision,
@@ -65,19 +65,6 @@ def test_rag_startup_policy_keeps_retrieval_available(tmp_path, monkeypatch, opt
 
     build_app(workspace_dir=str(tmp_path), knowledge_dir=str(tmp_path),
               graph_nodes_factory=capture, chat_model_factory=FakeChatModel, **options)
-
-
-def test_tool_names_keeps_only_non_empty_string_names():
-    class NamelessTool:
-        pass
-
-    assert _tool_names([
-        DummyTool("read_file"),
-        DummyTool(""),
-        DummyTool("read_file"),
-        DummyTool(None),
-        NamelessTool(),
-    ]) == frozenset({"read_file"})
 
 
 def test_build_tools_preserves_custom_factory_four_argument_contract():
