@@ -176,16 +176,19 @@ class ShadowEvidenceVerifier:
             try:
                 self._verify(controller_input, accepted)
             except Exception as exc:
-                self._log(accepted, [], None, 'unavailable', type(exc).__name__)
+                self._log(controller_input, accepted, [], None, 'unavailable', type(exc).__name__)
 
-    def _log(self, accepted, messages, response, status, reason=None):
+    def _log(self, controller_input, accepted, messages, response, status, reason=None):
         try:
+            context = controller_input.context
+            sensitive = bool(context.history_sensitive or context.recent_history or context.history_sources
+                             or controller_input.active_step.input_refs)
             log_llm_exchange(
                 worker='shadow_verifier', operation='verify_accepted_completion',
                 execution_id=accepted.execution_id, messages=messages,
-                response=response or {}, enabled=False,
+                response=response or {}, enabled=False, history_sensitive=sensitive,
                 invocation={
-                    'step_id': accepted.step_id, 'plan_id': accepted.plan_id,
+                    'step_id': None if sensitive else accepted.step_id, 'plan_id': accepted.plan_id,
                     'plan_revision': accepted.plan_revision,
                     'evidence_id': accepted.evidence_id,
                     'verifier_status': status, 'provider': self.provider,
@@ -203,7 +206,7 @@ class ShadowEvidenceVerifier:
         )
         if (evidence_identity(records) != accepted.evidence_id
                 or tuple(r.result.request_id for r in records) != accepted.tool_request_ids):
-            self._log(accepted, [], None, 'unavailable', 'evidence_binding_mismatch')
+            self._log(controller_input, accepted, [], None, 'unavailable', 'evidence_binding_mismatch')
             return
         payload = {
             'active_step': controller_input.active_step.model_dump(mode='json'),
@@ -214,7 +217,7 @@ class ShadowEvidenceVerifier:
         messages = [SystemMessage(content=VERIFIER_PROMPT),
                     HumanMessage(content=json.dumps(payload, ensure_ascii=False))]
         if not self._provider_slot.acquire(blocking=False):
-            self._log(accepted, messages, None, 'unavailable', 'provider_still_busy')
+            self._log(controller_input, accepted, messages, None, 'unavailable', 'provider_still_busy')
             return
         done = threading.Event()
         result = {}
@@ -236,15 +239,15 @@ class ShadowEvidenceVerifier:
             self._provider_slot.release()
             raise
         if not done.wait(self.timeout):
-            self._log(accepted, messages, None, 'unavailable', 'timeout')
+            self._log(controller_input, accepted, messages, None, 'unavailable', 'timeout')
             return
         response = result.get('response')
         if 'error' in result:
-            self._log(accepted, messages, response, 'unavailable', result['error'])
+            self._log(controller_input, accepted, messages, response, 'unavailable', result['error'])
             return
         text = getattr(response, 'content', None)
         status = parse_verifier_status(text)
         if getattr(response, 'tool_calls', None) or getattr(response, 'invalid_tool_calls', None):
             status = 'unavailable'
-        self._log(accepted, messages, response, status,
+        self._log(controller_input, accepted, messages, response, status,
                   'malformed_output' if status == 'unavailable' else None)

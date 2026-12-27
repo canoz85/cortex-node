@@ -2,6 +2,25 @@
 
 27 December 2026 · Working tree based on `2490d04`
 
+## Implementation status as of 28 December 2026
+
+The original investigation below describes the pre-refactoring snapshot. These updates track subsequent changes without revising the original evidence.
+
+| Finding | Status | Current behavior and scope |
+|---|---|---|
+| 3. Final iteration | Complete in Phase 3 | The Controller validates the last authorized completion through the existing evidence path. With all steps complete it can finalize without the synthetic Brain handoff. Further work stays blocked. Partial step provenance survives a limit failure. |
+| 4. Answer delivery and memory | Complete in Phase 3 | The application accepts a nonempty successful rendering matching the terminal execution and status. A fallback, stale result or missing answer leaves explicit questions open. An oversized answer can still be delivered when history retention drops it. |
+| 5. Historical diagnostics | Complete for downstream exchanges in Phase 3 | Brain retains sensitivity when selection drops prior turns. Finalizer and background verifier withhold history-derived payloads. Memory exchanges always use metadata. Usage, timing and verifier status remain observable. Existing explicit raw-history file access is limited to Planner and Brain. |
+| 6 and 9. Inspection and recovery | Partial in Phase 3 | Fully visible paginated evidence can redirect the model to continuation. Repeated or exhausted local actions are withdrawn for that dispatch. A model that persists fails explicitly without a fresh inspection budget. Whole-record omission, general retry identity and combined cost accounting remain open. |
+| 17. Retired paths | Partial in Phases 1 and 2 | Commits `20fb8d9` and `adeafd9` removed routing constants, the unused tool-name helper, redundant validation, the rethrow wrapper and obsolete summary rendering. Configuration and session I/O moved out of the CLI. SAP factory and ambient retrieval compatibility remain. |
+| 18. Behavioral coverage | Partial in Phase 3 | Added offline boundary cases for the iteration ceiling, application commits, sensitive worker handoffs and a synthetic 100-of-114 search. Broader test consolidation remains open. |
+| 1, 2 and 10 | Deferred to Phase 4 | Determining mandatory evidence, binding allowed effects to intent and reconciling prior mutations require accepted plan and authorization policy changes. Inspection cannot decide that a missing page is irrelevant or grant permission to substitute a method. |
+| 7, 8 and 11 through 16 | Open | Dependency projection, presentation preferences, runtime consolidation, provider classification, prompt costs, revision snapshots and telemetry remain separate work. Planner schema failures also remain outside this phase. |
+
+**Application turn policy.** A terminal execution counts once, including failure, terminal cancellation and completed execution with unavailable rendering. Only a delivered successful answer can resolve a question. Nonterminal waits, clarification pauses, interrupted streams and local stops before commit leave the saved session and count unchanged. Pending clarification history stays with the paused execution until it resumes. Each terminal turn saves once. Shutdown no longer writes an uncommitted session.
+
+**Verification.** The Phase 3 focused offline run passed 556 tests. DNS and application socket connections were blocked, with only the Windows internal asyncio socket pair allowed. Tests used scripted providers and synthetic data. The live token cost and model choice of continuation were not measured. No iteration or context limits changed.
+
 ## Decision
 
 Keep the typed execution state, one Controller, capability registry, bounded local evidence access and deterministic exact answers. **Simplify the paths between them.** The most consequential gap is that a normal semantic plan can finish with inadequate evidence even though an extensive coverage subsystem exists. The next is that one action classification exposes every enabled mutation to every step. More prompt rules or another model pass would leave both boundaries unchanged.

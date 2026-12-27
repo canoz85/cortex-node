@@ -142,11 +142,32 @@ class CortexController:
         if controller_input.async_wake_job_id is not None:
             return self._decide_from_async_wake(controller_input)
 
-        if (
-            controller_input.cursor.controller_iteration is not None
-            and controller_input.cursor.controller_iteration >= self._max_reasoning_steps
-        ):
-            return self._terminate(controller_input.cursor, "max_steps")
+        iteration = controller_input.cursor.controller_iteration
+        if iteration is not None and iteration >= self._max_reasoning_steps:
+            # Consume only a conclusion from the last authorized Brain cycle.
+            result = controller_input.brain_result
+            if (iteration != self._max_reasoning_steps
+                    or controller_input.cursor.current_worker != WorkerRole.BRAIN
+                    or controller_input.tool_request_continuation is not None
+                    or result is None
+                    or result.outcome not in {BrainOutcome.STEP_COMPLETED, BrainOutcome.FINAL_ANSWER}):
+                return self._terminate(controller_input.cursor, "max_steps")
+            decision = self._decide_from_brain(controller_input)
+            plan = decision.accepted_plan or controller_input.active_plan
+            complete = plan is None or all(step.status == StepStatus.COMPLETED for step in plan.steps)
+            if decision.terminal:
+                if decision.execution_status == ExecutionStatus.COMPLETED and not complete:
+                    return self._terminate(controller_input.cursor, "max_steps")
+                return decision
+            # A no-step Brain dispatch normally just signals finalization.
+            if decision.completed_step_id and complete:
+                terminal = self._complete_execution(controller_input.cursor, "final_answer", accepted_plan=plan)
+            else:
+                terminal = self._terminate(controller_input.cursor, "max_steps", accepted_plan=plan)
+            return terminal.model_copy(update={
+                "completed_step_id": decision.completed_step_id,
+                "completion_evidence": decision.completion_evidence,
+            })
 
         if controller_input.planner_result is not None:
             request = controller_input.planning_request
@@ -674,8 +695,17 @@ class CortexController:
                 "Controller dispatched to Brain without BrainResult."
             )
 
+        # A fresh Brain dispatch would reset local budgets against identical evidence.
+        if brain_result.outcome == BrainOutcome.INVALID_OUTPUT and brain_result.error_code in {
+            "evidence_inspection_round_limit", "evidence_search_round_limit",
+            "evidence_search_output_budget", "evidence_detail_budget", "brain_context_exhausted",
+            "repeated_evidence_inspection", "repeated_evidence_search", "captured_page_already_displayed",
+        }:
+            return self._terminate(controller_input.cursor, brain_result.error_code,
+                                   failure_reason=brain_result.message)
+
         if (controller_input.active_step and controller_input.active_step.input_refs
-                and (brain_result.error_code in INPUT_ERRORS or brain_result.error_code == "brain_context_exhausted")):
+                and brain_result.error_code in INPUT_ERRORS):
             return self._terminate(controller_input.cursor, brain_result.error_code,
                                    failure_reason=INPUT_ERRORS.get(brain_result.error_code, brain_result.message))
 

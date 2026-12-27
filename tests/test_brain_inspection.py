@@ -176,6 +176,11 @@ def test_provider_round_limit_is_typed_and_never_dispatches_inspection():
     assert result.kind == Kind.INVALID_OUTPUT and result.error_code == "evidence_inspection_round_limit"
     assert len(calls) == inspection_module.MAX_INSPECTION_ROUNDS + 1
     assert result.tool_request is None
+    from core.protocol.controller import CortexController
+    from test_brain_outcomes import controller_input
+    decision = CortexController(24).decide(controller_input(ctx, result))
+    assert decision.terminal and decision.reason == result.error_code
+    assert decision.completion_evidence is None
 
 
 def test_source_observations_are_unchanged_by_binding():
@@ -385,3 +390,67 @@ def test_each_short_ref_resolves_its_exact_snapshot_record():
         assert detail["ok"] and detail["value"] == expected
         assert detail["record_identity"]["record_sha256"] == record_reference(canonical)
         assert detail["record_identity"]["request_id"] == canonical.result.request_id
+
+
+def test_whole_slice_cannot_repeat_using_explicit_bounds():
+    ctx = context({"body": "four"})
+    inspection = EvidenceInspection(ctx)
+    captured, = ctx.tool_execution_history
+    assert inspection.inspect(request(inspection, captured, start=None, end=None))["ok"]
+    assert inspection.inspect(request(inspection, captured, start=0, end=4))["error"] == "repeated_evidence_inspection"
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_visible_search_page_requires_external_continuation_or_failure(tmp_path, monkeypatch, repeat):
+    from core.brain_evidence_policy import PAYLOAD_CHARS
+    from core.protocol.controller import CortexController
+    from core.protocol.models import ToolRequest
+    from core.tool_output import normalize_tool_output
+    from tools.discovery_ops import get_discovery_tools
+    from test_brain_outcomes import controller_input
+
+    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", PAYLOAD_CHARS)
+    (tmp_path / "sample.txt").write_text("match\n" * 114, encoding="utf-8")
+    _, tool = get_discovery_tools(str(tmp_path))
+    call = ToolRequest(request_id="first", tool_name=tool.name, arguments={"query": "match"})
+    result = normalize_tool_output(raw_content=tool.invoke(call.arguments), request=call)
+    assert result.pagination.returned_items == 100 and result.pagination.total_items == 114
+    captured = record(result.data, arguments=call.arguments).model_copy(update={
+        "tool_name": tool.name, "result": result,
+    })
+    ctx = brain_input(primary_tool=tool.name).model_copy(update={
+        "tool_execution_history": (captured,), "last_tool_result": result,
+    })
+    calls = []
+
+    class Model:
+        def bind_tools(self, tools):
+            self.names = [schema["function"]["name"] for schema in tools if isinstance(schema, dict)]
+            return self
+
+        def invoke(self, messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                view = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
+                item, = json.loads(view.split("\n", 1)[1])["current_attempts"]
+                self.inspect = native_action(INSPECT_ACTION, {"evidence_ref": item["evidence_ref"],
+                    "path": ["result", "data", "matches"], "start": 0, "end": 10})
+                return self.inspect
+            assert INSPECT_ACTION not in self.names
+            detail = json.loads(messages[-1].content.split("\n", 1)[1])
+            assert detail["remaining_rounds"] == 0 and "value" not in detail
+            assert detail["source_pagination"]["has_more"]
+            return self.inspect if repeat else native_action(tool.name, {"query": "match", "offset": 100})
+
+    provider = LangChainBrainProvider(brain_llm=Model(), executable_tools=[tool])
+    outcome = BrainService(provider=provider, agent_system_prompt="Execute").run(ctx)
+    decision = CortexController(24).decide(controller_input(ctx, outcome).model_copy(update={
+        "tool_execution_history": (captured,),
+    }))
+    assert len(calls) == 2 and decision.completion_evidence is None
+    if repeat:
+        assert decision.terminal and decision.reason == "captured_page_already_displayed"
+        assert decision.pending_tool_request is None
+    else:
+        assert decision.pending_tool_request.arguments["offset"] == 100
+        assert not decision.terminal

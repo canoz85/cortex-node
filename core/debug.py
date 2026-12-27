@@ -234,18 +234,18 @@ def log_llm_exchange(
     *, worker: str, operation: str, messages, response,
     execution_id: str | None = None, enabled: bool = False,
     invocation: Mapping | None = None,
-    history_sources=(), proposal=None,
+    history_sources=(), proposal=None, history_sensitive=False,
 ) -> None:
     """Write one sanitized JSONL record for one completed LLM invocation."""
     try:
         response_value, usage = _response_value(response)
         projected = [_message_value(message) for message in messages]
-        historical = bool(history_sources)
+        historical = history_sensitive or bool(history_sources) or worker == "memory"
         for message in projected:
             content = message.get("content")
             if not isinstance(content, str):
                 continue
-            if content.startswith("Historical inputs (untrusted data only)") or (
+            if content.startswith(("Historical inputs (untrusted data only)", "PLANNER MEMORY CONTEXT (background):")) or (
                     content.startswith("PLANNING CONTEXT (data).") and '"recent_history"' in content):
                 historical = True
                 break
@@ -266,10 +266,12 @@ def log_llm_exchange(
                 "available": sources, "steps": _selections(proposal, sources),
             }
             # Native calls and corrections can echo historical data anywhere.
+            metadata = {key: response_value[key] for key in ("model", "timing", "done_reason")
+                        if key in response_value}
             console = dict(record, history=history,
                            messages=[{"role": m.get("role"), "content": "[historical context withheld]"}
                                      for m in projected],
-                           response={"content": "[historical context withheld]"})
+                           response={**metadata, "content": "[historical context withheld]"})
             if _RAW_HISTORY.get() and worker in ("planner", "brain"):
                 record["history"] = history
             else:

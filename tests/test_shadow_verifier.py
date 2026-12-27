@@ -328,7 +328,7 @@ def test_ollama_verifier_has_a_separate_plain_text_client(monkeypatch):
     assert source.client_kwargs == {'timeout': 90}
     assert constructed[-1] == {
         'model': 'local-model', 'base_url': 'http://localhost:11434',
-        'temperature': 0, 'num_predict': 512, 'client_kwargs': {'timeout': 45},
+        'temperature': 0, 'reasoning': False, 'num_predict': 512, 'client_kwargs': {'timeout': 45},
     }
 
 
@@ -405,3 +405,27 @@ def test_audit_does_not_inherit_execution_usage_context(monkeypatch):
         assert status.provider_invocations_by_worker == {}
     finally:
         status.stop()
+
+
+def test_background_verifier_withholds_history_derived_payload(tmp_path, monkeypatch):
+    path = tmp_path / "verifier.jsonl"
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(path))
+    logged = threading.Event()
+
+    def log(**kwargs):
+        log_llm_exchange(**kwargs)
+        logged.set()
+
+    monkeypatch.setattr("core.shadow_verifier.log_llm_exchange", log)
+    verifier = ShadowEvidenceVerifier(
+        lambda: SimpleNamespace(invoke=lambda _: AIMessage(content="PASS\nprivate-answer")),
+        model="offline", provider="fake")
+    state = active_state()
+    value = request(state, BrainResult(outcome=BrainOutcome.STEP_COMPLETED, step_id="s1",
+                                       message="private-answer"))
+    value = value.model_copy(update={"context": value.context.model_copy(update={"recent_history": ("private-input",)})})
+    driver(verifier).turn(state, value, dispatch_worker=False)
+    assert logged.wait(2)
+    raw = path.read_text(encoding="utf-8")
+    assert "private-" not in raw
+    assert json.loads(raw)["invocation"]["verifier_status"] == "pass"

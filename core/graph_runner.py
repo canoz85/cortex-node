@@ -54,6 +54,7 @@ class PendingClarification:
     """Application-boundary handle for one Controller-paused execution."""
 
     execution_state: ExecutionState
+    history: tuple = ()
 
     @property
     def run_id(self) -> str:
@@ -182,10 +183,16 @@ def run_prompt(
                             terminal_decision = decision
                             terminal_state = event_state
 
-                    finalization_result = value.get("finalization_result")
-                    if isinstance(finalization_result, FinalizationResult):
-                        conversation_history.append(_accepted_finalizer_message(finalization_result))
-                        terminal_finalization = finalization_result
+                    result = value.get("finalization_result")
+                    if isinstance(result, FinalizationResult):
+                        protocol = terminal_state.protocol_visible if terminal_state is not None else None
+                        # Standalone graph consumers also accept injected finalizer events.
+                        matches = (completed_turn_evidence is None if protocol is None else
+                                   result.execution_summary.execution_id == protocol.identity.execution_id
+                                   and result.execution_summary.status == protocol.status)
+                        if not matches or terminal_finalization is not None:
+                            continue
+                        terminal_finalization = result
 
                     node_update = extract_node_update(
                         from_node=from_node,
@@ -249,6 +256,7 @@ def run_prompt(
         ):
             clarification_sink.append(PendingClarification(
                 execution_state=latest_execution_state,
+                history=bounded_recent_conversation(conversation_history),
             ))
 
     duration_ms = round((perf_counter() - started_at) * 1000.0, 3)
@@ -272,9 +280,16 @@ def run_prompt(
         error_counts=metrics.error_counts or None,
     )
 
-    if completed_turn_evidence is not None and terminal_decision is not None and terminal_state is not None:
+    protocol = terminal_state.protocol_visible if terminal_state is not None else None
+    result = terminal_finalization
+    accepted_answer = None
+    if (result is not None and result.execution_summary.status == ExecutionStatus.COMPLETED
+            and not result.final_answer_error and result.final_answer.strip()):
+        accepted_answer = result.final_answer
+        conversation_history.append(_accepted_finalizer_message(result))
+
+    if completed_turn_evidence is not None and terminal_decision is not None and protocol is not None:
         try:
-            protocol = terminal_state.protocol_visible
             completed_turn_evidence.append(CompletedTurnEvidence(
                 turn_id=run_id,
                 turn_index=turn_index,
@@ -297,14 +312,13 @@ def run_prompt(
                     for item in protocol.completion_provenance
                 ),
                 terminal_reason=terminal_decision.failure_reason or terminal_decision.reason,
-                accepted_answer=(
-                    terminal_finalization.final_answer
-                    if terminal_finalization is not None
-                    and terminal_finalization.execution_summary.execution_id == protocol.identity.execution_id
-                    else None
+                accepted_answer=accepted_answer,
+                failure_message=None if accepted_answer else (
+                    result.final_answer if result is not None and result.final_answer.strip()
+                    else "Execution finished, but no final answer was available."
                 ),
             ))
         except Exception as exc:
-            logger.warning("Terminal memory evidence unavailable: %s", exc)
+            logger.warning("Terminal memory evidence unavailable: %s", type(exc).__name__)
 
     return list(bounded_recent_conversation(conversation_history)), ""

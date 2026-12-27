@@ -34,6 +34,8 @@ class CompletedTurnEvidence(MemoryModel):
     accepted_completions: tuple[AcceptedCompletion, ...] = ()
     terminal_reason: str = ""
     accepted_answer: str | None = Field(default=None, min_length=1)
+    # Transport feedback only. Never project failure text as an accepted answer.
+    failure_message: str | None = Field(default=None, exclude=True)
 
     @model_validator(mode="after")
     def validate_terminal(self) -> "CompletedTurnEvidence":
@@ -63,7 +65,7 @@ def extract_memory_update(evidence: CompletedTurnEvidence) -> MemoryUpdate:
         elif evidence.direct_response and evidence.accepted_answer:
             outcome = _short(evidence.accepted_answer)
         else:
-            outcome = "Completed."
+            outcome = "Execution completed. Answer unavailable." if not evidence.accepted_answer else "Completed."
     elif evidence.status == TurnStatus.FAILED:
         outcome = _short(evidence.terminal_reason) or "Execution failed."
     else:

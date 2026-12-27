@@ -1125,6 +1125,7 @@ class ExecutionContext(ImmutableProtocolModel):
     retrieval_messages: MessageList = Field(default_factory=tuple)
     recent_history: MessageList = Field(default_factory=tuple)
     history_sources: tuple[HistoricalSource, ...] = ()
+    history_sensitive: bool = False
     clarification_question: str | None = None
     clarification: str | None = None
     role: WorkerRole = WorkerRole.BRAIN

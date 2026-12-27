@@ -267,6 +267,8 @@ class LangChainFinalAnswerRenderer:
             messages=messages,
             response=response,
             execution_id=summary.execution_id,
+            history_sensitive=bool(request.context.history_sensitive or request.context.history_sources
+                                   or request.context.recent_history),
             enabled=self.show_raw_llm,
         )
 

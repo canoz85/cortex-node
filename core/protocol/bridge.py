@@ -84,12 +84,17 @@ def build_execution_context(
                        item.content) for item in prior
         )
     recent_history = tuple(_message_text(item) for item in prior)
+    memory = state.get("planner_memory_context")
 
     return ExecutionContext(
         user_request=resolved_user_request,
         retrieval_messages=retrieval_messages,
         recent_history=recent_history,
         history_sources=sources,
+        # Preserve sensitivity when Brain projects away unselected history.
+        history_sensitive=bool(prior or protocol.clarification or (memory and (
+            memory.user_facts or memory.project_facts or memory.continuity or memory.open_questions
+        ))),
         clarification=protocol.clarification,
         role=role,
     )

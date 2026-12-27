@@ -200,3 +200,54 @@ def test_cli_requires_explicit_history_opt_in_and_warns(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main.main()
     assert "Privacy warning" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_finalizer_withholds_derived_history_even_with_raw_file_opt_in(tmp_path, monkeypatch, full):
+    _, records, _ = replay(monkeypatch, tmp_path, "correct", full=full)
+    final, = [row for row in records if row["worker"] == "finalizer"]
+    assert "private-" not in json.dumps(final)
+    assert final["response"]["content"] == "[historical context withheld]"
+
+
+def test_memory_exchange_never_logs_derived_facts(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "memory.jsonl"
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(path))
+    with raw_history_diagnostics(True):
+        log_llm_exchange(worker="memory", operation="update", enabled=True,
+                         messages=[HumanMessage(content="private-fact")],
+                         response=AIMessage(content="private-fact", response_metadata={"eval_count": 7}))
+    raw = path.read_text(encoding="utf-8")
+    assert "private-fact" not in raw + capsys.readouterr().out
+    assert json.loads(raw)["usage"]["output_tokens"] == 7
+
+
+def test_followup_brain_without_selected_refs_still_withholds_derived_evidence(tmp_path, monkeypatch):
+    from core.brain import BrainService
+    from core.brain_provider import LangChainBrainProvider
+    from core.protocol.bridge import build_brain_input
+    from test_shadow_verifier import active_state, record
+
+    path = tmp_path / "derived.jsonl"
+    monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(path))
+    value = build_brain_input({
+        "execution_state": active_state((record("event"),)),
+        "messages": [HumanMessage(content="prior"), HumanMessage(content="current")],
+    })
+    assert not value.context.history_sources and not value.context.recent_history
+
+    class Model:
+        def bind_tools(self, tools):
+            return self
+
+        def invoke(self, messages):
+            assert "Event A: blue" in str(messages)
+            return AIMessage(content="", tool_calls=[{
+                "id": "done", "name": "brain_step_completed", "args": {"message": "private-derived"},
+            }])
+
+    provider = LangChainBrainProvider(brain_llm=Model(), executable_tools=[])
+    BrainService(provider=provider, agent_system_prompt="Execute").run(value)
+    raw = path.read_text(encoding="utf-8")
+    assert "Event A: blue" not in raw and "private-derived" not in raw
+    assert json.loads(raw)["history"]["selected"] == []

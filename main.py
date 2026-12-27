@@ -321,7 +321,7 @@ def main():
         history, legacy_summary = run_prompt(
             app,
             user_prompt,
-            history=list(session.recent_conversation),
+            history=list(pending_clarification.history if pending_clarification else session.recent_conversation),
             session_id=session.session_id,
             rolling_summary=session.legacy_rolling_summary,
             show_summary=bool(settings["show_summary"]),
@@ -340,28 +340,30 @@ def main():
         if clarification_updates:
             live_status.begin_session_commit()
             pending_clarification = clarification_updates[0]
-            session = ApplicationSession(
-                session_id=session.session_id,
-                conversation_memory=session.conversation_memory,
-                recent_conversation=bounded_recent_conversation(history),
-                legacy_rolling_summary=legacy_summary,
-                completed_turn_count=session.completed_turn_count,
-                maintenance_start_turn=session.maintenance_start_turn,
-                maintenance_end_turn=session.maintenance_end_turn,
-                last_enrichment_status=session.last_enrichment_status,
-            )
             live_status.set_outcome("Waiting for clarification")
             return pending_clarification.prompt
         pending_clarification = None
+        # Delivery must survive history compaction, including oversized answers.
+        if terminal_evidence:
+            turn = terminal_evidence[0]
+            answer = turn.accepted_answer or turn.failure_message or "No final answer was available."
+        elif (len(history) >= 2 and history[-2].type == "human"
+              and history[-2].content == user_prompt and history[-1].type == "ai"
+              and history[-1].id not in {message.id for message in session.recent_conversation}
+              and history[-1].additional_kwargs.get(CONVERSATION_PROVENANCE_KEY)
+              == ACCEPTED_FINALIZER_PROVENANCE):
+            answer = history[-1].content
+        else:
+            live_status.set_outcome("Turn incomplete")
+            return "Turn incomplete. No final answer was produced."
         live_status.update("memory", "saving session")
         memory = session.conversation_memory
-        completed_count = session.completed_turn_count
+        completed_count = session.completed_turn_count + 1
         maintenance_start = session.maintenance_start_turn
         maintenance_end = session.maintenance_end_turn
         enrichment_status = session.last_enrichment_status
         maintained = False
         if terminal_evidence:
-            completed_count += 1
             try:
                 update = extract_memory_update(terminal_evidence[0])
                 memory = merge_memory(memory, update)
@@ -386,9 +388,7 @@ def main():
                         except Exception as exc:
                             enrichment_status = "failed_safe"
                             logger.warning(
-                                "Memory proposal rejected: %s: %s",
-                                type(exc).__name__,
-                                exc,
+                                "Memory proposal rejected: %s", type(exc).__name__,
                             )
                 else:
                     enrichment_status = "disabled"
@@ -422,14 +422,7 @@ def main():
             last_enrichment_status=enrichment_status,
         )
         save_session(settings["session_file"], session, live_status=live_status)
-        for message in reversed(history):
-            if (
-                getattr(message, "type", "") == "ai"
-                and message.additional_kwargs.get(CONVERSATION_PROVENANCE_KEY)
-                == ACCEPTED_FINALIZER_PROVENANCE
-            ):
-                return str(message.content)
-        raise RuntimeError("run_prompt completed without an accepted final answer")
+        return answer
 
     def read_user_prompt() -> str | None:
         first_line = input("\n" + paint("You", "heading") + " > ")
@@ -471,53 +464,44 @@ def main():
             live_status.set_outcome("Turn stopped")
             raise
         except Exception:
+            pending_clarification = None
             live_status.set_outcome("Runtime failed")
             raise
         finally:
             live_status.stop()
             render_usage_summary(live_status)
 
-    try:
+    if getattr(args, "mqtt", False):
+        from transports.mqtt import create_transport
 
-        if getattr(args, "mqtt", False):
-            from transports.mqtt import create_transport
+        transport = create_transport(complete_turn)
+        print(
+            "MQTT mode: "
+            f"{settings['mqtt_host']}:{settings['mqtt_port']} "
+            f"({transport.command_topic} -> {transport.response_topic})"
+        )
+        transport.run(settings["mqtt_host"], settings["mqtt_port"])
+        return
 
-            transport = create_transport(complete_turn)
-            print(
-                "MQTT mode: "
-                f"{settings['mqtt_host']}:{settings['mqtt_port']} "
-                f"({transport.command_topic} -> {transport.response_topic})"
-            )
-            transport.run(settings["mqtt_host"], settings["mqtt_port"])
-            return
+    if args.prompt:
+        complete_turn(args.prompt)
+        return
 
-        if args.prompt:
-            complete_turn(args.prompt)
-            return
+    if run_interactive_tui(complete_turn, settings, session_provider=lambda: session):
+        return
 
-        if run_interactive_tui(complete_turn, settings, session_provider=lambda: session):
-            return
-
-        print("/multi for multiline input  |  exit to quit")
-        while True:
-            try:
-                user_prompt = read_user_prompt()
-
-                if user_prompt is None:
-                    print("Stopping CortexNode.")
-                    break
-
-                if not user_prompt:
-                    continue
-
-                complete_turn(user_prompt)
-                
-            except (KeyboardInterrupt, EOFError):
-                print("\nStopping CortexNode.")
+    print("/multi for multiline input  |  exit to quit")
+    while True:
+        try:
+            user_prompt = read_user_prompt()
+            if user_prompt is None:
+                print("Stopping CortexNode.")
                 break
-    finally:
-        if pending_clarification is None:
-            save_session(settings["session_file"], session)
+            if user_prompt:
+                complete_turn(user_prompt)
+        except (KeyboardInterrupt, EOFError):
+            print("\nStopping CortexNode.")
+            break
 
 
 if __name__ == "__main__":

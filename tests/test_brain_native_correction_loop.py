@@ -137,7 +137,8 @@ def test_all_three_exchanges_are_raw_logged_and_counted_before_canonicalization(
         assert record["worker"] == "brain" and record["operation"] == "step"
     assert records[1]["response"]["tool_calls"] == []
     assert "invalid_native_tool_arguments" in records[1]["messages"][-1]["content"]
-    assert "no native call" in records[2]["messages"][-1]["content"]
+    assert records[2]["messages"][-1]["content"] == model.calls[2][-1].content
+    assert "brain_step_completed" in records[2]["messages"][-1]["content"]
     assert final.content  # Canonicalization did not mutate the original response.
 
 

@@ -263,13 +263,115 @@ def test_updater_failure_preserves_memory_and_successful_turn(tmp_path, monkeypa
 
     monkeypatch.setattr(cli, "run_prompt", run)
     monkeypatch.setattr(cli, "extract_memory_update", lambda item: (_ for _ in ()).throw(ValueError("bad proposal")))
-    if accepted:
-        cli.main()
-    else:
-        with pytest.raises(RuntimeError, match="without an accepted final answer"):
-            cli.main()
+    # A delivered answer need not fit in the retained history projection.
+    cli.main()
     restored = cli.load_session(str(path))
     assert restored.conversation_memory == prior
     assert restored.completed_turn_count == 1
     expected = ["Request", "Delivered answer"] if accepted else ["Request"]
     assert [m.content for m in restored.recent_conversation] == expected
+
+
+@pytest.mark.parametrize("mode", ["render_error", "missing", "wrong_id", "wrong_status", "failed", "cancelled"])
+def test_undelivered_terminal_does_not_resolve_question_or_persist_fallback(mode):
+    status = {"failed": ExecutionStatus.FAILED, "cancelled": ExecutionStatus.CANCELLED}.get(
+        mode, ExecutionStatus.COMPLETED)
+    event = terminal_event(status=status, with_answer=mode != "missing")
+    update = event["controller"]
+    if mode == "render_error":
+        update["finalization_result"] = update["finalization_result"].model_copy(
+            update={"final_answer_error": "render failed"})
+    if mode in {"wrong_id", "wrong_status"}:
+        result = update["finalization_result"]
+        changes = {"execution_id": "other"} if mode == "wrong_id" else {"status": ExecutionStatus.FAILED}
+        update["finalization_result"] = result.model_copy(update={
+            "execution_summary": result.execution_summary.model_copy(update=changes),
+        })
+    sink = []
+    history, _ = run_prompt(Events([event, event]), "Which file?", run_id="exec-1", completed_turn_evidence=sink)
+    turn, = sink
+    assert turn.accepted_answer is None and turn.failure_message
+    assert turn.status.value == status.value
+    assert [m.content for m in history] == ["Which file?"]
+    memory = extract_memory_update(turn)
+    assert not memory.resolve_question_ids and memory.questions[0].text == "Which file?"
+    assert "Delivered answer" not in memory.model_dump_json()
+
+
+def test_session_counts_terminal_outcomes_once_and_skips_incomplete_turn(tmp_path, monkeypatch):
+    path = tmp_path / "session.json"
+    settings = dict(cli.DEFAULT_SETTINGS, session_file=str(path), memory_llm_enabled=False)
+    monkeypatch.setattr(cli, "parse_args", lambda: SimpleNamespace(prompt="", resume=False))
+    monkeypatch.setattr(cli, "_build_settings", lambda args: settings)
+    app = Events([])
+    monkeypatch.setattr(cli, "build_app", lambda **kwargs: app)
+
+    def shell(complete, settings, *, session_provider):
+        app.events = [terminal_event()]
+        assert complete("First?") == "Delivered answer"
+        snapshot = path.read_bytes()
+        app.events = []
+        assert "incomplete" in complete("New question?")
+        assert path.read_bytes() == snapshot and session_provider().completed_turn_count == 1
+        failed = terminal_event(status=ExecutionStatus.FAILED, accepted=False)
+        failed["controller"]["finalization_result"] = failed["controller"]["finalization_result"].model_copy(
+            update={"final_answer": "Operation failed"})
+        app.events = [failed]
+        assert complete("Missing?") == "Operation failed"
+        assert session_provider().completed_turn_count == 2
+        rendered = terminal_event()
+        rendered["controller"]["finalization_result"] = rendered["controller"]["finalization_result"].model_copy(
+            update={"final_answer": "Answer unavailable", "final_answer_error": "renderer failed"})
+        app.events = [rendered]
+        assert complete("Missing?") == "Answer unavailable"
+        assert session_provider().completed_turn_count == 3
+        huge = "x" * 200000
+        event = terminal_event()
+        event["controller"]["finalization_result"] = event["controller"]["finalization_result"].model_copy(
+            update={"final_answer": huge})
+        app.events = [event]
+        assert complete("Huge") == huge
+        return True
+
+    monkeypatch.setattr(cli, "run_interactive_tui", shell)
+    cli.main()
+    restored = cli.load_session(str(path))
+    assert restored.completed_turn_count == 4
+    assert [m.content for m in restored.recent_conversation] == [
+        "First?", "Delivered answer", "Missing?", "Missing?",
+    ]
+    assert restored.conversation_memory.questions[0].status == QuestionStatus.OPEN
+
+
+def test_paused_or_aborted_clarification_does_not_change_saved_session(tmp_path, monkeypatch):
+    path = tmp_path / "session.json"
+    settings = dict(cli.DEFAULT_SETTINGS, session_file=str(path), memory_llm_enabled=False)
+    monkeypatch.setattr(cli, "parse_args", lambda: SimpleNamespace(prompt="", resume=False))
+    monkeypatch.setattr(cli, "_build_settings", lambda args: settings)
+    monkeypatch.setattr(cli, "build_app", lambda **kwargs: object())
+
+    def run(app, prompt, **kwargs):
+        if prompt == "start":
+            kwargs["clarification_sink"].append(SimpleNamespace(
+                prompt="Which?", history=(HumanMessage(content=prompt),)))
+            return [HumanMessage(content=prompt)], ""
+        if prompt == "abort":
+            assert kwargs["history"][0].content == "start"
+            raise cli.TurnStopped()
+        assert not kwargs["history"] and kwargs["turn_index"] == 1
+        return [], ""
+
+    def shell(complete, settings, *, session_provider):
+        before = session_provider()
+        assert complete("start") == "Which?"
+        assert session_provider() is before and not path.exists()
+        with pytest.raises(cli.TurnStopped):
+            complete("abort")
+        assert "incomplete" in complete("unrelated")
+        assert session_provider() is before
+        return True
+
+    monkeypatch.setattr(cli, "run_prompt", run)
+    monkeypatch.setattr(cli, "run_interactive_tui", shell)
+    cli.main()
+    assert not path.exists()

@@ -24,7 +24,7 @@ DEFAULT_SETTINGS = {
     "rag_top_k": DEFAULT_TOP_K,
     "rag_init": "lazy",
     "planner_catalog_format": "v1",
-    "enable_compute_python": False,
+    "enable_compute_python": True,
     "raw_llm": False,
     "raw_llm_history": False,
     "show_summary": False,

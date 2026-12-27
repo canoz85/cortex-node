@@ -103,6 +103,7 @@ class EvidenceInspection:
         self._display_refs = dict(zip((f"ev{i + 1}" for i in range(len(records))), self._records))
         self._paths = {ref: [] for ref in self._records}
         self._seen = set()
+        self._visible_pages = set()
         self.rounds = self.characters = self.items = 0
 
     def bind_messages(self, messages):
@@ -121,6 +122,9 @@ class EvidenceInspection:
                         item["evidence_ref"] = bound
                         visible_refs.add(bound)
                         self._paths[bound] = [entry["path"] for entry in item.get("inspectable", [])]
+                        if (item.get("pagination", {}).get("has_more") and "evidence" in item
+                                and item["evidence"] == self._records[bound]["result"]["data"]):
+                            self._visible_pages.add(bound)
             self._records = {ref: record for ref, record in self._records.items() if ref in visible_refs}
             messages[index] = message.model_copy(update={"content": heading + "\n" + json.dumps(payload, ensure_ascii=True, separators=(",", ":"))})
 
@@ -172,10 +176,10 @@ class EvidenceInspection:
             raise ValueError("invalid_inspection_arguments")
         ref, path, start, end = (args[k] for k in ("evidence_ref", "path", "start", "end"))
         record, value = self.resolve(ref, path)
-        key = fingerprint(args)
-        if key in self._seen:
-            raise ValueError("repeated_evidence_inspection")
-        self._seen.add(key)
+        if ref in self._visible_pages and not any(self._paths.values()) and path[:2] == ["result", "data"]:
+            return {"ok": False, "error": "captured_page_already_displayed",
+                    "source_pagination": record["result"]["pagination"],
+                    "message": "The captured page is fully visible. Missing pages require tool continuation."}
         sequence = isinstance(value, (str, list))
         total = len(value) if sequence else 1
         if start is None and end is None:
@@ -185,6 +189,10 @@ class EvidenceInspection:
             first, last = start, end
         else:
             raise ValueError("invalid_evidence_range")
+        # Normalize whole-value bounds without blocking precise follow-up slices.
+        key = (ref, tuple(path), first, last)
+        if key in self._seen:
+            raise ValueError("repeated_evidence_inspection")
         selected = value[first:last] if sequence else value
         count = last - first
         encoded_size = len(json.dumps(selected, ensure_ascii=True))
@@ -193,6 +201,7 @@ class EvidenceInspection:
             raise ValueError("evidence_slice_limit")
         if self.characters + encoded_size > MAX_DETAIL_CHARS or self.items + items > MAX_DETAIL_ITEMS:
             raise ValueError("evidence_detail_budget")
+        self._seen.add(key)
         self.characters += encoded_size
         self.items += items
         return {
