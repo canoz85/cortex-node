@@ -1,3 +1,3 @@
-"""Shared local NexFolioM API configuration."""
+"""Compatibility imports for callers using the former core.nexfoliom_config path."""
 
-NEXFOLIOM_API_BASE_URL = "http://127.0.0.1:3001"
+from datasource.nexfoliom_config import NEXFOLIOM_API_BASE_URL

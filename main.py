@@ -1,15 +1,11 @@
 import argparse
-import json
 import os
-from pathlib import Path
 import sys
 
-from langchain_core.messages import messages_from_dict, messages_to_dict
-
-from core.application_session import ApplicationSession, bounded_recent_conversation
+from core.application_session import ApplicationSession, bounded_recent_conversation, load_session, save_session
+from core.config import DEFAULT_SETTINGS, _build_settings
 from core.conversation_compaction import CompactionLimits, compact_recent_conversation
 from core.conversation_memory_updater import LLMMemoryUpdater, build_memory_update_request
-from core.memory import ConversationMemory
 from core.memory.policy import merge_memory
 from core.memory.terminal import extract_memory_update
 from core.graph_messages import (
@@ -18,7 +14,7 @@ from core.graph_messages import (
 )
 from core.planner import PLANNER_CATALOG_FORMATS
 from core.planner_memory import project_planner_memory
-from core.logging_utils import configure_logging, get_logger
+from core.logging.config import configure_logging, get_logger
 from core.debug import raw_history_diagnostics
 from core.logging.console import paint
 from core.logging.renderer import render_startup, render_system_message, render_usage_summary
@@ -27,123 +23,6 @@ from core.logging.live_status import LiveStatus, TurnStopped
 from core.graph import RAG_INIT_MODES, TurnStopCallback, build_app, run_prompt
 from core.graph_runner import PendingClarification
 from core.runtime.gpu_resources import GpuResourceMode, GpuResourcePolicy
-
-
-DEFAULT_SETTINGS = {
-    "workspace": "workspace",
-    "knowledge_dir": "knowledge",
-    "model": "gemma4:26b", #qwen3.8:27b", #"gemma4:26b", #"qwen2.5-coder:14b", #devstral-small-2:24b
-    "model_planner": "gemma4:26b", #qwen3.8:27b", # qwen2.5:7b
-    "model_verifier": "gemma4:26b", # qwen2.5:7b
-    "embedding_model": "qwen3-embedding:4b", # "nomic-embed-text",
-    "rag_top_k": 4,
-    "rag_init": "lazy",
-    "planner_catalog_format": "v1",
-    "enable_compute_python": False,
-    "raw_llm": False,
-    "raw_llm_history": False,
-    "show_summary": False,
-    "verbose": False,
-    "tui": True,
-    "vim_mode": False,
-    "log_level": "WARNING",
-    "json_logs": False,
-    "gpu_telemetry": True,
-    "gpu_handoff": True,
-    "session_file": ".cortex_session.json",
-    "memory_llm_enabled": True,
-    "memory_compaction_target_turns": 12,
-    "memory_minimum_verbatim_turns": 8,
-}
-
-def _load_config_file(path: str) -> dict:
-    config_path = Path(path).resolve()
-    if not config_path.exists() or not config_path.is_file():
-        raise FileNotFoundError(f"Config file not found: {config_path}")
-    suffix = config_path.suffix.lower()
-    if suffix not in {".json"}:
-        raise ValueError("Only JSON config files are supported (use .json)")
-    parsed = json.loads(config_path.read_text(encoding="utf-8"))
-    if not isinstance(parsed, dict):
-        raise ValueError("Config root must be an object")
-    return parsed
-
-
-def _env_bool(name: str) -> bool | None:
-    value = os.getenv(name)
-    if value is None:
-        return None
-    normalized = value.strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    return None
-
-
-def _build_settings(args: argparse.Namespace) -> dict:
-    settings = dict(DEFAULT_SETTINGS)
-
-    env_overrides = {
-        "workspace": os.getenv("CORTEX_WORKSPACE"),
-        "knowledge_dir": os.getenv("CORTEX_KNOWLEDGE_DIR"),
-        "model": os.getenv("CORTEX_MODEL"),
-        "model_planner": os.getenv("CORTEX_MODEL_PLANNER"),
-        "embedding_model": os.getenv("CORTEX_EMBEDDING_MODEL"),
-        "rag_top_k": os.getenv("CORTEX_RAG_TOP_K"),
-        "rag_init": os.getenv("CORTEX_RAG_INIT"),
-        "planner_catalog_format": os.getenv("CORTEX_PLANNER_CATALOG_FORMAT"),
-        "log_level": os.getenv("CORTEX_LOG_LEVEL"),
-        "enable_compute_python": _env_bool("CORTEX_ENABLE_COMPUTE_PYTHON"),
-        "raw_llm": _env_bool("CORTEX_RAW_LLM"),
-        "raw_llm_history": _env_bool("CORTEX_RAW_LLM_HISTORY"),
-        "show_summary": _env_bool("CORTEX_SHOW_SUMMARY"),
-        "verbose": _env_bool("CORTEX_VERBOSE"),
-        "tui": _env_bool("CORTEX_TUI"),
-        "vim_mode": _env_bool("CORTEX_VIM_MODE"),
-        "json_logs": _env_bool("CORTEX_JSON_LOGS"),
-        "gpu_telemetry": _env_bool("CORTEX_GPU_TELEMETRY"),
-        "gpu_handoff": _env_bool("CORTEX_GPU_HANDOFF"),
-        "memory_llm_enabled": _env_bool("CORTEX_MEMORY_LLM_ENABLED"),
-         
-    }
-    for key, value in env_overrides.items():
-        if value is not None:
-            settings[key] = value
-
-    if args.config:
-        file_settings = _load_config_file(args.config)
-        for key in DEFAULT_SETTINGS:
-            if key in file_settings:
-                settings[key] = file_settings[key]
-
-    cli_overrides = {
-        "workspace": args.workspace,
-        "knowledge_dir": args.knowledge_dir,
-        "model": args.model,
-        "model_planner": args.model_planner,
-        "embedding_model": args.embedding_model,
-        "rag_top_k": args.rag_top_k,
-        "rag_init": getattr(args, "rag_init", None),
-        "planner_catalog_format": getattr(args, "planner_catalog_format", None),
-        "raw_llm": args.raw_llm,
-        "raw_llm_history": getattr(args, "raw_llm_history", None),
-        "show_summary": args.show_summary,
-        "verbose": args.verbose,
-        "tui": getattr(args, "tui", None),
-        "vim_mode": getattr(args, "vim_mode", None),
-        "log_level": args.log_level,
-        "json_logs": args.json_logs,
-        "gpu_telemetry": args.gpu_telemetry,
-        "gpu_handoff": args.gpu_handoff,
-        "memory_llm_enabled": args.memory_llm_enabled,
-    }
-    for key, value in cli_overrides.items():
-        if value is not None:
-            settings[key] = value
-
-    settings["rag_top_k"] = int(settings["rag_top_k"])
-    return settings
 
 
 def parse_args() -> argparse.Namespace:
@@ -181,7 +60,7 @@ def parse_args() -> argparse.Namespace:
     runtime_group.add_argument(
         "--planner-catalog-format",
         choices=PLANNER_CATALOG_FORMATS,
-        help="Planner capability catalog: JSON (v0, default) or compact grouped text (v1).",
+        help="Planner capability catalog: JSON (v0) or compact grouped text (v1, default).",
     )
     runtime_group.add_argument(
         "--embedding-model",
@@ -227,13 +106,13 @@ def parse_args() -> argparse.Namespace:
     )
     mqtt_group.add_argument(
         "--mqtt-host",
-        default=os.getenv("CORTEX_MQTT_HOST", "localhost"),
+        default=None,
         help="MQTT broker host (default: localhost).",
     )
     mqtt_group.add_argument(
         "--mqtt-port",
         type=int,
-        default=int(os.getenv("CORTEX_MQTT_PORT", "1883")),
+        default=None,
         help="MQTT broker port (default: 1883).",
     )
 
@@ -241,7 +120,7 @@ def parse_args() -> argparse.Namespace:
     output_group.add_argument(
         "--raw-llm",
         dest="raw_llm",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Mirror sanitized raw exchanges to the console. Historical payloads stay hidden.",
     )
@@ -256,11 +135,11 @@ def parse_args() -> argparse.Namespace:
         dest="show_summary",
         action="store_true",
         default=None,
-        help="Show rolling summary output in blue after each run.",
+        help="Deprecated compatibility option. Rolling summaries are no longer generated.",
     )
     output_group.add_argument(
         "--verbose",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Show semantic Controller transitions in addition to worker output.",
     )
@@ -272,64 +151,39 @@ def parse_args() -> argparse.Namespace:
     output_group.add_argument(
         "--json-logs",
         dest="json_logs",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Emit structured JSON logs.",
-    )
-    output_group.add_argument(
-        "--no-json-logs",
-        dest="json_logs",
-        action="store_false",
-        help="Emit plain text logs.",
     )
 
     output_group.add_argument(
         "--gpu-telemetry",
         dest="gpu_telemetry",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
-        help="Observe GPU/VRAM around Planner, Brain, tool, summary, and async poll operations.",
-    )
-    output_group.add_argument(
-        "--no-gpu-telemetry",
-        dest="gpu_telemetry",
-        action="store_false",
-        help="Disable observe-only GPU runtime telemetry.",
+        help="Observe GPU usage at eligible graph nodes and during async polling.",
     )
     output_group.add_argument(
         "--gpu-handoff",
         dest="gpu_handoff",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Require verified Ollama/ComfyUI single-GPU handoff.",
-    )
-    output_group.add_argument(
-        "--no-gpu-handoff",
-        dest="gpu_handoff",
-        action="store_false",
-        help="Disable active Ollama/ComfyUI GPU handoff.",
     )
 
     output_group.add_argument(
         "--resume",
         dest="resume",
         action="store_true",
-        help="Disable resuming from the session file.",
+        help="Load the previous session from the configured session file.",
     )
     output_group.add_argument(
         "--memory-llm",
         dest="memory_llm_enabled",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Enable optional structured durable-memory extraction after completed turns.",
     )
-    output_group.add_argument(
-        "--no-memory-llm",
-        dest="memory_llm_enabled",
-        action="store_false",
-        help="Disable optional durable-memory LLM extraction.",
-    )
-
 
     return parser.parse_args()
 
@@ -348,122 +202,6 @@ def create_optional_memory_updater(settings: dict) -> LLMMemoryUpdater | None:
         llm,
         show_raw_llm=bool(settings["raw_llm"]),
     ))
-
-
-def load_session(session_path: str) -> ApplicationSession:
-    """Load application context; reject invalid memory independently of history."""
-    session_path = Path(session_path)
-    if session_path.exists():
-        try:
-            with open(session_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                raise ValueError("session root must be an object")
-            version = data.get("session_schema_version", 1)
-            if version not in (1, 2):
-                raise ValueError(f"unsupported session schema version: {version}")
-            try:
-                if version == 2 and "conversation_memory" not in data:
-                    raise ValueError("conversation_memory is missing")
-                memory = ConversationMemory.model_validate_json(
-                    json.dumps(data.get("conversation_memory", {}))
-                )
-            except Exception as exc:
-                print(f"[Warning] Invalid conversation memory; using empty memory: {exc}", file=sys.stderr)
-                memory = ConversationMemory()
-            try:
-                serialized = data.get("recent_conversation", data.get("history", []))
-                if not isinstance(serialized, list):
-                    raise ValueError("recent conversation must be a list")
-                recent = bounded_recent_conversation(messages_from_dict(serialized))
-            except Exception as exc:
-                print(f"[Warning] Invalid recent conversation; using empty history: {exc}", file=sys.stderr)
-                recent = ()
-            legacy_summary = data.get("rolling_summary", "")
-            if not isinstance(legacy_summary, str):
-                legacy_summary = ""
-            known_turns = [len([m for m in recent if m.type == "human"])]
-            known_turns.extend(fact.source.turn_index for fact in memory.facts)
-            known_turns.extend(question.source_turn_index for question in memory.questions)
-            if memory.continuity.source_turn_index is not None:
-                known_turns.append(memory.continuity.source_turn_index)
-            count = data.get("completed_turn_count", max(known_turns))
-            if not isinstance(count, int) or count < max(known_turns):
-                print("[Warning] Invalid completed turn count; using known turns", file=sys.stderr)
-                count = max(known_turns)
-            start = data.get("maintenance_start_turn")
-            end = data.get("maintenance_end_turn")
-            if not (
-                (start is None and end is None)
-                or (isinstance(start, int) and isinstance(end, int)
-                    and 1 <= start <= end <= count)
-            ):
-                print("[Warning] Invalid memory maintenance window; ignoring it", file=sys.stderr)
-                start = end = None
-            enrichment_status = data.get("last_enrichment_status", "not_run")
-            if enrichment_status not in {
-                "not_run", "disabled", "accepted", "no_op", "failed_safe",
-            }:
-                enrichment_status = "not_run"
-            print(f"[Info] Resumed previous session from {session_path}")
-            return ApplicationSession(
-                memory, recent, legacy_summary, count, start, end, enrichment_status,
-                **({"session_id": data["session_id"]} if "session_id" in data else {}),
-            )
-        except Exception as e:
-            print(f"[Warning] Failed to load session file: {e}", file=sys.stderr)
-    return ApplicationSession()
-
-def save_session(
-    session_path: str,
-    session: ApplicationSession,
-    debug: dict | None = None,
-    live_status: LiveStatus | None = None,
-):
-    """Save conversation state and optional runtime debug information."""
-
-    session_path = Path(session_path)
-
-    try:
-        session_path.parent.mkdir(parents=True, exist_ok=True)
-
-        session_data = {
-            "session_schema_version": 2,
-            "conversation_memory": session.conversation_memory.model_dump(mode="json"),
-            "session_id": session.session_id,
-            "recent_conversation": messages_to_dict(
-                list(bounded_recent_conversation(session.recent_conversation))
-            ),
-            # Temporary old-graph compatibility; not the memory representation.
-            "rolling_summary": session.legacy_rolling_summary,
-            "completed_turn_count": session.completed_turn_count,
-            "maintenance_start_turn": session.maintenance_start_turn,
-            "maintenance_end_turn": session.maintenance_end_turn,
-            "last_enrichment_status": session.last_enrichment_status,
-        }
-
-        if debug is not None:
-            session_data["debug"] = debug
-
-        with open(session_path, "w", encoding="utf-8") as f:
-            json.dump(
-                session_data,
-                f,
-                indent=4,
-                ensure_ascii=False,
-                default=str,
-            )
-
-        if live_status is not None:
-            live_status.stop()
-
-    except Exception as e:
-        if live_status is not None:
-            live_status.stop()
-        print(
-            f"\n[Warning] Failed to save session state: {e}",
-            file=sys.stderr,
-        )
 
 
 def tui_session_status(settings: dict, session: ApplicationSession | None) -> list[tuple[str, object]]:
@@ -747,10 +485,10 @@ def main():
             transport = create_transport(complete_turn)
             print(
                 "MQTT mode: "
-                f"{args.mqtt_host}:{args.mqtt_port} "
-                "(cortex/v1/commands -> cortex/v1/responses)"
+                f"{settings['mqtt_host']}:{settings['mqtt_port']} "
+                f"({transport.command_topic} -> {transport.response_topic})"
             )
-            transport.run(args.mqtt_host, args.mqtt_port)
+            transport.run(settings["mqtt_host"], settings["mqtt_port"])
             return
 
         if args.prompt:

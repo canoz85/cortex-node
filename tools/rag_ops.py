@@ -2,12 +2,15 @@ from langchain_core.tools import tool
 
 from core.error_codes import RAG_NO_RESULTS, RAG_REFRESH_FAILED, RAG_SEARCH_FAILED
 from core.models import ToolOutputEnvelope
-from core.rag import WorkspaceRAG
+from core.rag import DEFAULT_TOP_K, WorkspaceRAG
 
 
 def get_rag_tools(rag_service: WorkspaceRAG):
+    # Advertise the deployed default in the native schema as well as at invocation.
+    default_top_k = getattr(rag_service, "top_k", DEFAULT_TOP_K)
+
     @tool
-    def rag_search(query: str, top_k: int = 4) -> str:
+    def rag_search(query: str, top_k: int = default_top_k) -> str:
         """Search the knowledge folder for relevant context."""
         try:
             payload = rag_service.to_payload(query=query, top_k=top_k)

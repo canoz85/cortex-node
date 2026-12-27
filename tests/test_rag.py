@@ -348,6 +348,19 @@ class _SuccessfulRagService:
         return 1
 
 
+def test_rag_search_uses_configured_default_and_explicit_override(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.rag._OllamaEmbeddings", FakeEmbeddings)
+    for i in range(4):
+        (tmp_path / f"{i}.md").write_text("alpha", encoding="utf-8")
+    service = WorkspaceRAG(tmp_path, lazy=True, top_k=2)
+    search = get_tool(get_rag_tools(service), "rag_search")
+    assert search.args["top_k"]["default"] == 2
+    for args, count in [({}, 2), ({"top_k": 3}, 3), ({}, 2)]:
+        data = parse_result(search.invoke({"query": "alpha", **args}))["data"]
+        assert data["top_k"] == count
+        assert len(data["results"]) == count
+
+
 def test_rag_search_returns_structured_failure_when_no_results_found():
     tools = get_rag_tools(_NoResultsRagService())
     rag_search = get_tool(tools, "rag_search")

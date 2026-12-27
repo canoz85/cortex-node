@@ -1,6 +1,6 @@
 import pytest
 
-from core.document_chunking import chunk_section, split_into_sections, structure_aware_chunk_text
+from experiments.document_chunking import chunk_section, split_into_sections, structure_aware_chunk_text
 
 
 def test_section_detection_preserves_preamble_and_appendices():

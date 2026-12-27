@@ -212,7 +212,8 @@ def test_runner_projects_session_history_from_injected_finalization_events():
             "messages": [AIMessage(content="Workspace inspected.")],
         }},
     ])
-    history, _ = run_prompt(events, "Inspect workspace")
+    history, summary = run_prompt(events, "Inspect workspace", rolling_summary="legacy", show_summary=True)
+    assert summary == ""
     assert [message.content for message in history] == ["Inspect workspace", "Workspace inspected."]
     assert isinstance(history[0], HumanMessage)
     assert history[1].additional_kwargs[CONVERSATION_PROVENANCE_KEY] == ACCEPTED_FINALIZER_PROVENANCE

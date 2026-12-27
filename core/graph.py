@@ -19,7 +19,7 @@ from core.graph_worker_runtime import GraphWorkerRuntimePorts
 from core.graph_runner import run_prompt
 from core.logging.live_status import current_live_status
 from core.graph_async_resume import LangGraphAsyncResumeAdapter
-from core.rag import WorkspaceRAG
+from core.rag import DEFAULT_TOP_K, RAG_INIT_MODES, WorkspaceRAG
 from core.runtime.async_poller import CheckpointedGraphApp, LocalAsyncPollingRuntime
 from core.runtime.gpu_resources import (
     GpuResourceCoordinator,
@@ -33,7 +33,6 @@ from core.state import AgentState
 from tools.registry import ToolRegistry, build_tool_registry, default_enabled_tools
 
 
-RAG_INIT_MODES = ("eager", "lazy", "disabled")
 ToolListFactory = Callable[[str, str, WorkspaceRAG | None, str], list[Any]]
 ChatModelFactory = Callable[[str, float], Any]
 RAGFactory = Callable[[Path, str, int], WorkspaceRAG]
@@ -291,7 +290,7 @@ def build_app(
     model_verifier: str = "gpt-oss:20b",
     knowledge_dir: str = "knowledge",
     embedding_model: str = "nomic-embed-text",
-    rag_top_k: int = 4,
+    rag_top_k: int = DEFAULT_TOP_K,
     rag_factory: RAGFactory = _default_rag_factory,
     tool_list_factory: ToolListFactory = _default_tool_list_factory,
     chat_model_factory: ChatModelFactory = _default_chat_model_factory,

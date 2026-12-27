@@ -4,7 +4,7 @@ import requests
 from langchain_core.tools import tool
 
 from core.models import NexFolioMEventsRequest, ToolOutputEnvelope
-from core.nexfoliom_config import NEXFOLIOM_API_BASE_URL
+from datasource.nexfoliom_config import NEXFOLIOM_API_BASE_URL
 
 
 NEXFOLIOM_EVENTS_URL = f"{NEXFOLIOM_API_BASE_URL}/api/data/events"

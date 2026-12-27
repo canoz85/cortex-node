@@ -141,8 +141,8 @@ Direct reads via `read_knowledge_file` remain available in all modes.
 The same setting is available via `CORTEX_RAG_INIT` or the JSON config key
 `rag_init` (CLI overrides config, which overrides the environment).
 
-Planner uses the JSON capability catalog (`v0`) by default. To group the same
-authorized capabilities into compact read-only and mutating sections, use
+Planner defaults to compact read-only and mutating capability groups (`v1`).
+To select this format explicitly, use
 `--planner-catalog-format v1`, set `"planner_catalog_format": "v1"` in the
 JSON config, or set `CORTEX_PLANNER_CATALOG_FORMAT=v1`. The same precedence
 applies. Use `v0` to switch back. This setting affects only Planner's input.
@@ -211,8 +211,9 @@ private local replay, see [historical diagnostics](docs/implementation/historica
 before using `--raw-llm-history`. This can record entire datasets and replies.
 
 Observe-only GPU telemetry is enabled by default for the local CLI. It records
-VRAM, GPU utilization, visible GPU processes, and operation duration around
-Planner, Brain, tool execution, summary, and async-provider polling boundaries.
+VRAM, GPU utilization, visible GPU processes, and operation duration at
+eligible graph nodes and during async-provider polling. The default Controller-only
+graph does not expose separate Planner, Brain or tool nodes to this observer.
 It never unloads a model or changes scheduling. Disable it with
 `--no-gpu-telemetry` or `CORTEX_GPU_TELEMETRY=false`.
 

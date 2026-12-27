@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 import re
+import sys
 from typing import Literal
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, messages_from_dict, messages_to_dict
 
 from core.graph_messages import (
     ACCEPTED_FINALIZER_PROVENANCE,
     CONVERSATION_PROVENANCE_KEY,
 )
+from core.logging.live_status import LiveStatus
 from core.memory import ConversationMemory
 
 
@@ -125,3 +129,120 @@ def bounded_recent_conversation(
         message_count += len(turn)
         total_chars += turn_chars
     return tuple(message for turn in reversed(retained) for message in turn)
+
+
+def load_session(session_path: str) -> ApplicationSession:
+    """Load application context; reject invalid memory independently of history."""
+    session_path = Path(session_path)
+    if session_path.exists():
+        try:
+            with open(session_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("session root must be an object")
+            version = data.get("session_schema_version", 1)
+            if version not in (1, 2):
+                raise ValueError(f"unsupported session schema version: {version}")
+            try:
+                if version == 2 and "conversation_memory" not in data:
+                    raise ValueError("conversation_memory is missing")
+                memory = ConversationMemory.model_validate_json(
+                    json.dumps(data.get("conversation_memory", {}))
+                )
+            except Exception as exc:
+                print(f"[Warning] Invalid conversation memory; using empty memory: {exc}", file=sys.stderr)
+                memory = ConversationMemory()
+            try:
+                serialized = data.get("recent_conversation", data.get("history", []))
+                if not isinstance(serialized, list):
+                    raise ValueError("recent conversation must be a list")
+                recent = bounded_recent_conversation(messages_from_dict(serialized))
+            except Exception as exc:
+                print(f"[Warning] Invalid recent conversation; using empty history: {exc}", file=sys.stderr)
+                recent = ()
+            legacy_summary = data.get("rolling_summary", "")
+            if not isinstance(legacy_summary, str):
+                legacy_summary = ""
+            known_turns = [len([m for m in recent if m.type == "human"])]
+            known_turns.extend(fact.source.turn_index for fact in memory.facts)
+            known_turns.extend(question.source_turn_index for question in memory.questions)
+            if memory.continuity.source_turn_index is not None:
+                known_turns.append(memory.continuity.source_turn_index)
+            count = data.get("completed_turn_count", max(known_turns))
+            if not isinstance(count, int) or count < max(known_turns):
+                print("[Warning] Invalid completed turn count; using known turns", file=sys.stderr)
+                count = max(known_turns)
+            start = data.get("maintenance_start_turn")
+            end = data.get("maintenance_end_turn")
+            if not (
+                (start is None and end is None)
+                or (isinstance(start, int) and isinstance(end, int)
+                    and 1 <= start <= end <= count)
+            ):
+                print("[Warning] Invalid memory maintenance window; ignoring it", file=sys.stderr)
+                start = end = None
+            enrichment_status = data.get("last_enrichment_status", "not_run")
+            if enrichment_status not in {
+                "not_run", "disabled", "accepted", "no_op", "failed_safe",
+            }:
+                enrichment_status = "not_run"
+            print(f"[Info] Resumed previous session from {session_path}")
+            return ApplicationSession(
+                memory, recent, legacy_summary, count, start, end, enrichment_status,
+                **({"session_id": data["session_id"]} if "session_id" in data else {}),
+            )
+        except Exception as e:
+            print(f"[Warning] Failed to load session file: {e}", file=sys.stderr)
+    return ApplicationSession()
+
+
+def save_session(
+    session_path: str,
+    session: ApplicationSession,
+    debug: dict | None = None,
+    live_status: LiveStatus | None = None,
+):
+    """Save conversation state and optional runtime debug information."""
+
+    session_path = Path(session_path)
+
+    try:
+        session_path.parent.mkdir(parents=True, exist_ok=True)
+
+        session_data = {
+            "session_schema_version": 2,
+            "conversation_memory": session.conversation_memory.model_dump(mode="json"),
+            "session_id": session.session_id,
+            "recent_conversation": messages_to_dict(
+                list(bounded_recent_conversation(session.recent_conversation))
+            ),
+            # Temporary old-graph compatibility; not the memory representation.
+            "rolling_summary": session.legacy_rolling_summary,
+            "completed_turn_count": session.completed_turn_count,
+            "maintenance_start_turn": session.maintenance_start_turn,
+            "maintenance_end_turn": session.maintenance_end_turn,
+            "last_enrichment_status": session.last_enrichment_status,
+        }
+
+        if debug is not None:
+            session_data["debug"] = debug
+
+        with open(session_path, "w", encoding="utf-8") as f:
+            json.dump(
+                session_data,
+                f,
+                indent=4,
+                ensure_ascii=False,
+                default=str,
+            )
+
+        if live_status is not None:
+            live_status.stop()
+
+    except Exception as e:
+        if live_status is not None:
+            live_status.stop()
+        print(
+            f"\n[Warning] Failed to save session state: {e}",
+            file=sys.stderr,
+        )

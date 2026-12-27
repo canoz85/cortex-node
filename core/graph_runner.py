@@ -1,16 +1,13 @@
-import json
 import logging
 import uuid
 from dataclasses import dataclass, field
 from time import perf_counter
-from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from core.application_session import ApplicationSession, bounded_recent_conversation
 from core.graph_constants import MAX_REASONING_STEPS
-from core.logging.console import paint
 from core.graph_messages import (
     ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY,
     conversational_messages,
@@ -18,7 +15,7 @@ from core.graph_messages import (
 from core.logging.node_update import extract_node_update
 from core.logging.renderer import render_node_update, render_usage_summary
 from core.logging.live_status import LiveStatus, TurnStopped
-from core.logging_utils import get_logger, log_event
+from core.logging.config import get_logger, log_event
 from core.memory.terminal import AcceptedCompletion, CompletedTurnEvidence
 from core.memory import TurnStatus
 from core.protocol.controller import CortexController
@@ -46,7 +43,6 @@ class RunMetrics:
     tool_call_count: int = 0
     tool_result_messages: int = 0
     latest_step_count: int = 0
-    latest_summary: str = ""
     terminal_node: str = ""
     terminal_message_kind: str = "none"
     planner_route: str = ""
@@ -67,46 +63,6 @@ class PendingClarification:
     def prompt(self) -> str:
         return self.execution_state.protocol_visible.planning_clarification.prompt
 
-def _pretty_summary_text(raw_summary: str) -> str:
-    def _compact_value(v: Any) -> str:
-        if isinstance(v, dict):
-            return ", ".join(
-                f'"{k}": {json.dumps(val, ensure_ascii=True)}'
-                for k, val in v.items()
-            )
-
-        if isinstance(v, list):
-            if not v:
-                return "[]"
-
-            chunks: list[str] = []
-            for item in v:
-                if isinstance(item, dict):
-                    chunks.append(_compact_value(item))
-                else:
-                    chunks.append(json.dumps(item, ensure_ascii=True))
-                    
-            return "\n  - " + "\n  - ".join(chunks)
-        
-        return json.dumps(v, ensure_ascii=True)
-
-    text = (raw_summary or "").strip()
-    if not text:
-        return ""
-
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return text
-
-    if not isinstance(payload, dict):
-        return json.dumps(payload, ensure_ascii=True)
-
-    lines: list[str] = []
-    for key, value in payload.items():
-        lines.append(f"{key}: {_compact_value(value)}")
-
-    return "\n".join(lines)
 
 def run_prompt(
     app,
@@ -125,6 +81,7 @@ def run_prompt(
     clarification_sink: list[PendingClarification] | None = None,
     session_id: str | None = None,
 ) -> tuple[list, str]:
+    """Run one turn. Deprecated summary arguments and the empty return slot remain for callers."""
     if pending_clarification is not None:
         if run_id is not None and run_id != pending_clarification.run_id:
             raise ValueError("clarification resume run_id does not match paused execution")
@@ -282,10 +239,6 @@ def run_prompt(
             if live_status.snapshot().outcome:
                 render_usage_summary(live_status)
 
-    if show_summary and metrics.latest_summary.strip():
-        print("\n" + paint("Summary", "heading"))
-        print(_pretty_summary_text(metrics.latest_summary))
-
     if clarification_sink is not None:
         clarification_sink.clear()
         marker = latest_execution_state.protocol_visible.planning_clarification
@@ -354,4 +307,4 @@ def run_prompt(
         except Exception as exc:
             logger.warning("Terminal memory evidence unavailable: %s", exc)
 
-    return list(bounded_recent_conversation(conversation_history)), metrics.latest_summary
+    return list(bounded_recent_conversation(conversation_history)), ""

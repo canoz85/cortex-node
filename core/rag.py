@@ -15,6 +15,7 @@ from ollama import Client as OllamaClient
 DEFAULT_CHUNK_SIZE = 1200
 DEFAULT_CHUNK_OVERLAP = 160
 DEFAULT_TOP_K = 4
+RAG_INIT_MODES = ("eager", "lazy", "disabled")
 
 TEXT_EXTENSIONS = {".md", ".json"}
 IGNORED_DIRS = {".git", ".venv", ".vscode", "__pycache__", "node_modules"}

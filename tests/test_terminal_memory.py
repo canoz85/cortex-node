@@ -3,10 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import ValidationError
 
 import main as cli
+from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY
 from core.graph_runner import run_prompt
 from core.memory import ConversationMemory, QuestionStatus, TurnStatus, merge_memory
 from core.memory.terminal import AcceptedCompletion, CompletedTurnEvidence, extract_memory_update
@@ -227,6 +228,8 @@ def test_completed_application_turn_merges_and_persists_continuity(tmp_path, mon
     monkeypatch.setattr(cli, "parse_args", lambda: SimpleNamespace(prompt="Inspect files", resume=False))
     monkeypatch.setattr(cli, "_build_settings", lambda args: settings)
     app = Events([terminal_event()])
+    updater = SimpleNamespace(propose=lambda request: SimpleNamespace(facts=()))
+    monkeypatch.setattr(cli, "create_optional_memory_updater", lambda settings: updater)
     monkeypatch.setattr(cli, "build_app", lambda **kwargs: app)
     cli.main()
     restored = cli.load_session(str(path))
@@ -239,7 +242,8 @@ def test_completed_application_turn_merges_and_persists_continuity(tmp_path, mon
     assert "conversation_memory" not in app.initial_state
 
 
-def test_updater_failure_preserves_memory_and_successful_turn(tmp_path, monkeypatch):
+@pytest.mark.parametrize("accepted", [True, False])
+def test_updater_failure_preserves_memory_and_successful_turn(tmp_path, monkeypatch, accepted):
     path = tmp_path / "session.json"
     prior = ConversationMemory()
     cli.save_session(str(path), cli.ApplicationSession(conversation_memory=prior))
@@ -250,12 +254,22 @@ def test_updater_failure_preserves_memory_and_successful_turn(tmp_path, monkeypa
 
     def run(app, prompt, **kwargs):
         kwargs["completed_turn_evidence"].append(evidence())
-        return [HumanMessage(content=prompt)], ""
+        history = [HumanMessage(content=prompt)]
+        if accepted:
+            history.append(AIMessage(content="Delivered answer", additional_kwargs={
+                CONVERSATION_PROVENANCE_KEY: ACCEPTED_FINALIZER_PROVENANCE,
+            }))
+        return history, ""
 
     monkeypatch.setattr(cli, "run_prompt", run)
     monkeypatch.setattr(cli, "extract_memory_update", lambda item: (_ for _ in ()).throw(ValueError("bad proposal")))
-    cli.main()
+    if accepted:
+        cli.main()
+    else:
+        with pytest.raises(RuntimeError, match="without an accepted final answer"):
+            cli.main()
     restored = cli.load_session(str(path))
     assert restored.conversation_memory == prior
     assert restored.completed_turn_count == 1
-    assert [m.content for m in restored.recent_conversation] == ["Request"]
+    expected = ["Request", "Delivered answer"] if accepted else ["Request"]
+    assert [m.content for m in restored.recent_conversation] == expected

@@ -4,7 +4,7 @@ from typing import Any
 
 import requests
 
-from core.nexfoliom_config import NEXFOLIOM_API_BASE_URL
+from datasource.nexfoliom_config import NEXFOLIOM_API_BASE_URL
 
 
 class NexFolioMHttpDataSource:

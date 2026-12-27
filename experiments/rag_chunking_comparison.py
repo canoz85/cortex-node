@@ -14,8 +14,8 @@ sys.path.insert(0, str(ROOT))
 import ollama
 from sentence_transformers import SentenceTransformer
 
-from core.document_chunking import structure_aware_chunk_text
-from core.document_preprocessing import clean_document
+from experiments.document_chunking import structure_aware_chunk_text
+from experiments.document_preprocessing import clean_document
 from core.rag import RagChunk, _chunk_text, _cosine_similarity, _read_text_file
 from experiments.rag_embedding_comparison import NOMIC, SECURE, validate
 from experiments.rag_retrieval import ChunkOnlyWorkspaceRAG, fenced

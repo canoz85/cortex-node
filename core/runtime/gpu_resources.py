@@ -23,7 +23,7 @@ from enum import StrEnum
 from time import perf_counter
 from typing import Any
 
-from core.logging_utils import get_logger, log_event
+from core.logging.config import get_logger, log_event
 
 
 class GpuResourceMode(StrEnum):

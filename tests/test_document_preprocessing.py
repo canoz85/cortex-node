@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from core.document_preprocessing import clean_document, remove_table_of_contents
+from experiments.document_preprocessing import clean_document, remove_table_of_contents
 
 
 def test_page_breaks_final_footer_and_indentation():

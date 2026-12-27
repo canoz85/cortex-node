@@ -2,6 +2,7 @@
 
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -126,7 +127,7 @@ def test_graph_v1_uses_enabled_tools_only(tmp_path, monkeypatch, enabled):
     monkeypatch.setattr("core.graph_planner.LangChainPlannerProvider", lambda **kwargs: provider)
     app = build_app(
         workspace_dir=str(tmp_path), knowledge_dir=str(tmp_path), rag_init="disabled",
-        planner_catalog_format="v1", enable_compute_python=enabled, chat_model_factory=lambda *_: object(),
+        planner_catalog_format="v1", enable_compute_python=enabled, chat_model_factory=lambda *_: SimpleNamespace(),
     )
     app.invoke({"execution_state": CortexController.start_execution("catalog"), "user_input": "Inspect"})
     message = provider.messages[0][0]
@@ -141,9 +142,10 @@ def test_catalog_settings_precedence_and_invalid_format(tmp_path, monkeypatch):
         return main._build_settings(main.parse_args())["planner_catalog_format"]
 
     monkeypatch.delenv("CORTEX_PLANNER_CATALOG_FORMAT", raising=False)
+    assert settings() == "v1"
+    monkeypatch.setenv("CORTEX_PLANNER_CATALOG_FORMAT", "v0")
     assert settings() == "v0"
     monkeypatch.setenv("CORTEX_PLANNER_CATALOG_FORMAT", "v1")
-    assert settings() == "v1"
     path = tmp_path / "settings.json"
     path.write_text('{"planner_catalog_format":"v0"}', encoding="utf-8")
     assert settings("--config", str(path)) == "v0"
