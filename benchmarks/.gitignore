@@ -1,3 +1,10 @@
 runs/
 tmp*/
 __pycache__/
+
+# Generated benchmark results
+results/*
+!results/.gitkeep
+
+# Local financial experiments
+financial_note_ollama.py
