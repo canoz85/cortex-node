@@ -97,6 +97,9 @@ def test_action_route_alone_never_grants_write(request_text):
     result = PlannerService(provider=provider).run(request)
     assert result.proposed_plan is None
     assert "write_file" not in provider.messages[0][0].available_tools
+    if "compute_python" in request_text:
+        assert "Required primary_tool assignments: compute_python" in provider.messages[0][0].content
+        assert "Use info for read-only work including verified computation" in provider.messages[0][0].content
 
 
 def test_unavailable_explicit_method_reports_limitation_without_model_or_substitution():
@@ -124,7 +127,7 @@ def test_controller_rejects_unavailable_requested_method_before_dispatch():
 
 
 def test_download_scope_uses_local_destination():
-    from core.planner_validation import requested_effects, effect_key
+    from core.planner.validation import requested_effects, effect_key
     from core.protocol.models import ToolRequest
     context = planner_input().context.model_copy(update={"user_request": "Download to report.png"})
     effects = requested_effects(context)

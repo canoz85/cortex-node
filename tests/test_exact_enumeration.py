@@ -14,8 +14,8 @@ from core.finalizer import Finalizer
 from core.finalizer_provider import LangChainFinalAnswerRenderer
 from core.models import ToolOutputEnvelope
 from core.planner import PlannerService
-from core.planner_normalization import normalize_planner_proposal
-from core.planner_validation import PlanValidationError, validate_execution_plan
+from core.planner.normalization import normalize_planner_proposal
+from core.planner.validation import PlanValidationError, validate_execution_plan
 from core.protocol.completion_identity import evidence_identity
 from core.protocol.controller import CortexController
 from core.protocol.enums import BrainOutcomeKind, ExecutionStatus, PlannerOutcome
@@ -395,7 +395,7 @@ def test_dynamic_producer_cannot_choose_between_different_requests_by_success(su
     ("git_changed_files", {"path": "src"}), ("sql_query", {"sql": "SELECT 1"}),
 ])
 def test_invalid_selectors_request_specific_planning_correction(tool, target):
-    from core.planner_feedback import planner_retry_feedback
+    from core.planner.feedback import planner_retry_feedback
     payload = proposal(tool=tool)
     payload["steps"][0]["collection_target"] = target
     request = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=(tool,))})
@@ -512,7 +512,6 @@ def make_driver(tmp_path, request, kind, actions, summary, *, final_model=None):
         captured = integrate_tool_result(executed.execution_state, executed.decision, executed.worker_result)
         if name == "write_file" or (kind == "semantic" and index == len(actions) - 1):
             scripted[index + 1].tool_calls[0]["args"]["results"] = [{
-                "deliverable": "Create receipt" if write_first else request,
                 "source": executed.worker_result.request_id, "answer": summary if not write_first else "Created",
             }]
         turn = driver.turn(captured, input_for(captured, executed.worker_result))

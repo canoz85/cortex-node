@@ -8,7 +8,7 @@ import json
 from core.graph import build_app
 from core.graph_runner import run_prompt
 from core.models import ToolOutputEnvelope
-from core.planner_contract import PlannerProposal
+from core.planner.contract import PlannerProposal
 from core.protocol.controller import CortexController
 from core.protocol.enums import ExecutionStatus, PlanningOperation
 from core.protocol.models import PlannerMemoryContext
@@ -77,7 +77,7 @@ def test_one_semantic_step_can_use_additional_authorized_evidence_without_replan
                     row = json.loads(view.split("\n", 1)[1])["current_attempts"][-1]
                     return AIMessage(content="", tool_calls=[{"name": "brain_step_completed",
                         "args": {"message": "Read a.txt: hello", "results": [{
-                            "deliverable": "Explain the workspace note", "source": row["request_id"],
+                            "source": row["request_id"],
                             "answer": "Read a.txt: hello"}]}, "id": "completed"}])
                 return AIMessage(content="", tool_calls=[{"name": "read_file",
                     "args": {"path": "a.txt"}, "id": "read"}])

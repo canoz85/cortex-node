@@ -13,7 +13,7 @@ from core.graph_messages import (
     CONVERSATION_PROVENANCE_KEY,
 )
 from core.planner import PLANNER_CATALOG_FORMATS
-from core.planner_memory import project_planner_memory
+from core.planner.memory import project_planner_memory
 from core.logging.config import configure_logging, get_logger
 from core.debug import raw_history_diagnostics
 from core.logging.console import paint

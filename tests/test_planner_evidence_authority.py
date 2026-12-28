@@ -3,9 +3,9 @@
 import pytest
 
 from core.planner import PlannerService
-from core.planner_contract import PlannerProposal
-from core.planner_feedback import planner_retry_feedback
-from core.planner_normalization import normalize_planner_proposal
+from core.planner.contract import PlannerProposal
+from core.planner.feedback import planner_retry_feedback
+from core.planner.normalization import normalize_planner_proposal
 from core.protocol.controller import CortexController
 from core.protocol.enums import (
     ControllerDecisionType, ExecutionStatus, PlannerOutcome, PlanningFailureCategory, WorkerRole,

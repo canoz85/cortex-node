@@ -1014,10 +1014,9 @@ class LangChainBrainProvider:
                 lifecycle[0] = deepcopy(lifecycle[0])
                 parameters = lifecycle[0]["function"]["parameters"]
                 parameters["properties"]["message"]["description"] = "Brief step summary. Put findings in results."
-                item = SupportedResult.model_json_schema()
-                item["properties"]["deliverable"]["enum"] = list(step.deliverables)
                 parameters["properties"]["results"] = {
-                    "type": "array", "items": item,
+                    "type": "array", "items": SupportedResult.model_json_schema(),
+                    "description": "One result per deliverable in the listed order.",
                     "minItems": len(step.deliverables), "maxItems": len(step.deliverables),
                 }
                 parameters["required"].append("results")

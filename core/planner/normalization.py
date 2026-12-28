@@ -1,12 +1,12 @@
 """Deterministic normalization for structured Planner proposals."""
 from pydantic import ValidationError
 
-from core.planner_contract import PlannerProposal, PlannerProposalResultType
+from core.planner.contract import PlannerProposal, PlannerProposalResultType
 from core.protocol.enums import PlannerOutcome, PlanningFailureCategory, PlanningOperation, StepStatus
 from core.protocol.models import ExecutionPlan, ExecutionStep, PlanningRequest, PlannerResult
 from core.protocol.historical_inputs import HistoricalInputError
-from core.planner_validation import (
-    MAX_PROPOSED_STEPS, PlanValidationError, authorized_plan_tools,
+from core.planner.validation import (
+    PlanValidationError, authorized_plan_tools,
     validate_direct_response_route, validate_execution_plan, validate_proposed_step_count,
 )
 
@@ -26,6 +26,7 @@ def normalize_planner_proposal(
     """Validate a proposal and convert it to the existing PlannerResult path."""
     route = planner_input.planner_route or route
     try:
+        # A typed port can supply an unchecked model_copy(update=...).
         proposal = PlannerProposal.model_validate(
             content.model_dump() if isinstance(content, PlannerProposal) else content,
         )
@@ -56,9 +57,9 @@ def normalize_planner_proposal(
             return planner_failure(planner_input.request_id, PlanningFailureCategory.UNPLANNABLE,
                                    proposal.message, route=route)
 
-        validate_proposed_step_count(proposal.steps)
-        dependencies = {step.step_id.strip(): tuple(ref.strip() for ref in step.dependencies)
-                        for step in proposal.steps}
+        if planner_input.operation == PlanningOperation.REVISE:
+            # Completed IDs are excluded from the unfinished step count below.
+            validate_proposed_step_count(proposal.steps)
         available = authorized_plan_tools(planner_input, route=route)
         revising = planner_input.operation == PlanningOperation.REVISE
         plan = ExecutionPlan(
@@ -77,7 +78,7 @@ def normalize_planner_proposal(
                 input_refs=step.input_refs,
                 status=StepStatus.PENDING,
                 attempt=0,
-                depends_on_step_ids=dependencies[step.step_id.strip()],
+                depends_on_step_ids=tuple(ref.strip() for ref in step.dependencies),
             ) for step in proposal.steps),
         )
         plan = validate_execution_plan(plan, planner_input, route=route)

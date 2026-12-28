@@ -22,7 +22,7 @@ from core.memory import (
 )
 from core.memory.terminal import AcceptedCompletion, CompletedTurnEvidence, extract_memory_update
 from core.memory_provider import LangChainMemoryProposalProvider
-from core.planner_memory import project_planner_memory
+from core.planner.memory import project_planner_memory
 from core.protocol.enums import ControllerDecisionType, ExecutionPhase, ExecutionStatus, WorkerRole
 from core.protocol.models import (
     ControllerDecision, ExecutionCursor, ExecutionIdentity, ExecutionState,

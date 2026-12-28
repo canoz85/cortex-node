@@ -21,7 +21,7 @@ def call(code):
 def test_opt_in_and_info_authorization(tmp_path, monkeypatch):
     import main
     from core.graph import _build_tools, _default_tool_list_factory
-    from core.planner_validation import authorized_plan_tools
+    from core.planner.validation import authorized_plan_tools
     from core.protocol.models import PlanningCapabilities
     from test_planner_boundary_hardening import authorize
 

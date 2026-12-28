@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from core.debug import log_llm_exchange
 from core.graph_authorization import require_planner_authorization
-from core.planner_limits import PLANNER_LENGTH_DIAGNOSTIC
+from core.planner.contract import PLANNER_LENGTH_DIAGNOSTIC
 from core.protocol.enums import PlannerOutcome, PlanningFailureCategory
 from core.protocol.models import ExecutionPlan, ExecutionStep, PlannerResult, PlanningCapabilities
 from tests.live import test_planner_stability as harness

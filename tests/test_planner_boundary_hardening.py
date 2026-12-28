@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 
 from core.planner import PlannerService
-from core.planner_contract import PlannerProposal
-from core.planner_normalization import normalize_planner_proposal
-from core.planner_validation import MAX_PROPOSED_STEPS, first_ready_step
+from core.planner.contract import PlannerProposal
+from core.planner.normalization import normalize_planner_proposal
+from core.planner.validation import MAX_PROPOSED_STEPS, first_ready_step
 from core.protocol.controller import CortexController
 from core.protocol.enums import (
     ControllerDecisionType as Decision, PlannerOutcome, PlanningFailureCategory,
@@ -297,7 +297,7 @@ def test_whitespace_semantic_fields_fail_bounded_after_normalization(field):
 
 
 def test_protocol_construction_validation_failure_does_not_escape(monkeypatch):
-    import core.planner_normalization as normalization
+    import core.planner.normalization as normalization
 
     _, request, _ = authorize()
     def reject_step(**kwargs):
@@ -310,7 +310,7 @@ def test_protocol_construction_validation_failure_does_not_escape(monkeypatch):
 
 @pytest.mark.parametrize("error_type", [RuntimeError, ValueError])
 def test_programming_error_in_conversion_is_not_swallowed(monkeypatch, error_type):
-    import core.planner_normalization as normalization
+    import core.planner.normalization as normalization
 
     _, request, _ = authorize()
     def broken_step(**kwargs):

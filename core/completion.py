@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Mapping, Protocol
 
 from core.protocol.completion_identity import evidence_identity, requirement_scope, plan_validation_identity, eligible_records, accepted_step, binding_for
-from core.planner_validation import effect_key
+from core.planner.validation import effect_key
 from core.protocol.models import CoverageAssessment, ResolvedCoverage, AcceptedRequirement
 
 
@@ -77,16 +77,15 @@ def supported_summary(context, records):
             raise ValueError("Supporting acquisition requires successful observations.")
         return "Supporting observations acquired."
     results = context.brain_result.results
-    if (len(results) != len(step.deliverables)
-            or {item.deliverable for item in results} != set(step.deliverables)):
+    if len(results) != len(step.deliverables):
         raise ValueError("Provide one supported result for each requested deliverable.")
     # Dependent analysis may cite the captured inputs of completed prerequisites.
     prior = [r for r in history if r.step_id in step.depends_on_step_ids and _successful(r)]
     if not _complete_pages(prior):
         raise ValueError("A prerequisite has incomplete evidence.")
     sources = usable + prior
-    answers, cited = {}, set()
-    for item in results:
+    answers, cited = [], set()
+    for label, item in zip(step.deliverables, results, strict=True):
         matches = [r for r in sources if r.result.request_id == item.source]
         if len(matches) != 1 or not item.answer.strip():
             raise ValueError("Each deliverable needs an answer and an eligible successful source.")
@@ -98,13 +97,13 @@ def supported_summary(context, records):
         if data is None and not record.result.artifacts:
             raise ValueError("The cited source has no captured evidence.")
         cited.add(record.tool_name)
-        answers[item.deliverable] = item.answer.strip()
+        answers.append(f"{label}: {item.answer.strip()}")
     required = set(plan.required_methods) if len(plan.steps) == 1 else set()
     if step.primary_tool in plan.required_methods or any(name == step.primary_tool for name, _ in plan.effects):
         required.add(step.primary_tool)
     if required - cited:
         raise ValueError("Cite the requested operation's output.")
-    return "\n".join(f"{label}: {answers[label]}" for label in step.deliverables)
+    return "\n".join(answers)
 
 
 def immutable(value):

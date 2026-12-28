@@ -31,7 +31,7 @@ from core.runtime.worker_ports import (
     PlannerPort,
     ToolRuntimePort,
 )
-from core.planner_validation import permitted_call
+from core.planner.validation import permitted_call
 from core.tool_call_guard import DuplicateSuccessfulCall, reject_duplicate_successful_calls
 
 

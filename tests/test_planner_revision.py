@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from core.protocol.controller import apply_controller_decision_to_state
-from core.planner_revision import RevisionRejection, reconcile_revision
+from core.planner.revision import RevisionRejection, reconcile_revision
 from core.protocol.controller import CortexController
 from core.protocol.completion_identity import eligible_records
 from core.protocol.enums import (
@@ -210,7 +210,7 @@ def test_omitting_hint_alone_cannot_turn_a_retry_into_a_revision():
 
 
 def test_replan_preserves_remaining_deliverables_and_rejects_forged_authority():
-    from core.planner_validation import PlanValidationError, validate_execution_plan
+    from core.planner.validation import PlanValidationError, validate_execution_plan
     failed = FAILED.model_copy(update={"deliverables": ("A", "B")})
     base = BASE.model_copy(update={"steps": (DONE, failed), "available_tools": ("read_file",)})
     revise = request(base_plan=base, interrupted_step=failed)

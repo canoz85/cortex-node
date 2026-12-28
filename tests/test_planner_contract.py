@@ -1,6 +1,6 @@
 import pytest
 from core.planner import PLANNER_SYSTEM_PROMPT
-from core.planner_contract import PlannerProposal, PlannerProposalResultType, ProposedStep
+from core.planner.contract import PlannerProposal, PlannerProposalResultType, ProposedStep
 
 
 def test_all_semantic_variants_validate_without_failure_category():
@@ -55,8 +55,6 @@ def test_system_policy_exposes_only_semantic_proposal_outcomes():
     prompt = PLANNER_SYSTEM_PROMPT.format(
         route="info",
         available_capabilities='[{"name":"list_files"}]',
-        capability_guidance="",
-        exact_examples="",
     )
 
     assert "Canonical shape:" not in prompt
@@ -117,7 +115,7 @@ def test_executable_step_rejects_missing_deliverable_and_extra_arguments():
 
 
 def test_deliverable_schema_is_required_minimal_and_semantic():
-    from core.planner_contract import authorized_planner_schema
+    from core.planner.contract import authorized_planner_schema
     schema = authorized_planner_schema(("list_files", "find_files"), max_steps=4).model_json_schema()
     for name, kind in (("SemanticStep", "semantic"), ("ExactTargetStep", "exact_enumeration")):
         step = schema["$defs"][name]
@@ -125,17 +123,15 @@ def test_deliverable_schema_is_required_minimal_and_semantic():
         assert "deliverable_kind" in step["required"]
         assert set(step["properties"]) == {
             "step_id", "title", "description", "primary_tool", "deliverable_kind", "dependencies", "collection_target",
-            "input_refs",
+            "input_refs", "deliverables",
         }
-    assert "Find the Snake UI implementation" in PLANNER_SYSTEM_PROMPT
-    assert "Supporting discovery candidates are evidence" in PLANNER_SYSTEM_PROMPT
+    assert "deliverables" in schema["$defs"]["SemanticStep"]["required"]
 
 
 def test_document_analysis_guidance_distinguishes_evidence_from_enumeration():
-    # Verify prompt guidance, not a model's adherence to it.
-    prompt = " ".join(PLANNER_SYSTEM_PROMPT.split())
-    assert "Reading a complete document as evidence for analysis is not exact_enumeration" in prompt
-    assert "normally combine the read and analysis in one semantic step" in prompt
+    assert "separate acquisition is necessary, use semantic with deliverables=[]" in PLANNER_SYSTEM_PROMPT
+    assert "exact_enumeration only to return one requested collection intact" in PLANNER_SYSTEM_PROMPT
+    assert "Leave unknown source requirements open until retrieval" in PLANNER_SYSTEM_PROMPT
 
 
 @pytest.mark.parametrize("kind", [None, "exact", "", True, 1, {}, []])

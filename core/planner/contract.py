@@ -8,6 +8,15 @@ from pydantic_core import PydanticCustomError
 from core.protocol.models import DeliverableKind, MAX_PLANNER_DIRECT_RESPONSE_CHARS, TargetValue
 
 
+# Includes hidden reasoning: leave headroom above the observed 1,148-token plan.
+MAX_PLANNER_GENERATION_TOKENS = 4096
+
+PLANNER_LENGTH_DIAGNOSTIC = (
+    "Planner response reached the permitted generation limit before completing "
+    "the required structured proposal. Return the required proposal directly and concisely."
+)
+
+
 class PlannerProposalResultType(str, Enum):
     PLAN_PROPOSED = "PLAN_PROPOSED"
     NO_PLAN_REQUIRED = "NO_PLAN_REQUIRED"
@@ -26,33 +35,12 @@ def _step_schema(schema):
 class ProposedStep(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", json_schema_extra=_step_schema)
     step_id: str = Field(min_length=1)
-    title: str = Field(
-        min_length=1,
-        description="Controller-accepted executable step scope. Include known resolved values here or in description unless supplied by input_refs.",
-    )
-    description: str = Field(
-        min_length=1,
-        description="What the worker must accomplish. Include resolved context except data selected by input_refs.",
-    )
-
-    deliverable_kind: DeliverableKind = Field(
-        description=(
-            "Classify the intended step answer: semantic for a derived finding, explanation, "
-            "selection or interpretation; exact_enumeration when the collection itself is "
-            "the answer and every member must be preserved exactly. Supporting discovery "
-            "collections alone do not make a step exact_enumeration. For exact_enumeration "
-            "primary_tool must identify the intended exact collection producer."
-        ),
-    )
-    deliverables: tuple[str, ...] | None = Field(
-        default=None, description="One distinct short label per requested result or target. "
-        "Use [] only for intermediate acquisition feeding a dependent step.",
-    )
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    deliverable_kind: DeliverableKind
+    deliverables: tuple[str, ...] | None = None
     primary_tool: str | None = Field(default=None, min_length=1)
-    collection_target: dict[str, TargetValue] | None = Field(
-        default=None, description="For exact enumeration, identify the intended collection using "
-        "only the producer's target_fields. Omit for a producer without target_fields.",
-    )
+    collection_target: dict[str, TargetValue] | None = None
     dependencies: tuple[str, ...] = ()
     input_refs: tuple[str, ...] = ()
 
@@ -66,14 +54,8 @@ class PlannerProposal(BaseModel):
     )
     objective: str = ""
     steps: tuple[ProposedStep, ...] = ()
-    message: str = Field(
-        default="",
-        description=(
-            "For NEEDS_INPUT, the concrete non-empty question to ask the user. "
-            f"For NO_PLAN_REQUIRED, the direct answer, at most {MAX_PLANNER_DIRECT_RESPONSE_CHARS} characters. "
-            "For other result variants, optional explanatory text."
-        ),
-    )
+    message: str = Field(default="", description=f"Direct answers up to {MAX_PLANNER_DIRECT_RESPONSE_CHARS} characters.")
+
     @model_validator(mode="after")
     def variant_shape(self):
         if self.result == PlannerProposalResultType.PLAN_PROPOSED:
@@ -81,11 +63,7 @@ class PlannerProposal(BaseModel):
                 raise ValueError("PLAN_PROPOSED requires at least one step")
         elif self.steps:
             raise ValueError(f"{self.result.value} cannot contain steps")
-        if self.result in {
-            PlannerProposalResultType.NO_PLAN_REQUIRED,
-            PlannerProposalResultType.NEEDS_INPUT,
-            PlannerProposalResultType.PLANNING_FAILED,
-        } and not self.message.strip():
+        elif not self.message.strip():
             raise ValueError(f"{self.result.value} requires a non-empty message")
         if self.result == PlannerProposalResultType.NO_PLAN_REQUIRED:
             # The variant's answer has the same bound as the downstream result.

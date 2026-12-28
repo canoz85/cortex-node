@@ -18,7 +18,7 @@ from core.graph import (
 from core.graph_constants import MAX_REASONING_STEPS
 from core.graph_planner import create_planner_node
 from core.planner import PlannerService
-from core.planner_provider import LangChainPlannerProvider
+from core.planner.provider import LangChainPlannerProvider
 from core.protocol.bridge import build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import ControllerDecisionType, PlannerOutcome, PlanningFailureCategory

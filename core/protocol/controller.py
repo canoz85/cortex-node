@@ -49,13 +49,13 @@ from .completion_identity import (requirement_scope, evidence_identity, plan_val
     eligible_records, completion_provenance_records, accepted_step, binding_for)
 from .historical_inputs import INPUT_ERRORS, HistoricalInputError, active_inputs, check_inputs
 from core.completion import supported_summary
-from core.planner_revision import RevisionRejection, reconcile_revision
-from core.planner_validation import (
+from core.planner.revision import RevisionRejection, reconcile_revision
+from core.planner.validation import (
     CollectionIntentError, PlanValidationError, first_ready_step, validate_collection_intent,
     validate_direct_response_route, validate_execution_plan, permitted_call, requested_methods, authorized_plan_tools,
 )
-from core.planner_progress import build_planner_progress
-from core.planner_feedback import planner_retry_feedback
+from core.planner.progress import build_planner_progress
+from core.planner.feedback import planner_retry_feedback
 from core.brain_batch_policy import validate_tool_batch, normalized_batch_arguments
 from tools.registry import get_tool_definition
 from core.tool_call_guard import (

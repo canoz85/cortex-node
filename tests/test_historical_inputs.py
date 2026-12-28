@@ -13,7 +13,7 @@ from core.brain_normalization import _tool_request
 from core.brain_provider import LangChainBrainProvider
 from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY
 from core.planner import PlannerService, planning_request_context
-from core.planner_normalization import normalize_planner_proposal
+from core.planner.normalization import normalize_planner_proposal
 from core.protocol.bridge import build_brain_input, build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import (
@@ -156,6 +156,7 @@ def test_h4_selected_once_in_both_brain_paths(catalog):
     assert "read_file" not in rebuilt.active_plan.available_tools
     assert DATA not in rebuilt.active_plan.model_dump_json()
     messages = rendered(rebuilt)
+    assert [m.role for m in messages if m.content.startswith(HISTORY_HEADER)] == ["system"]
     assert block(messages) == [
         {"ref": selected[0], "role": "user", "content": DATA},
         {"ref": selected[1], "role": "assistant", "content": CLAIM},

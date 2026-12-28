@@ -211,7 +211,7 @@ typed metadata only. `HistoricalInputError` carries a bounded failure code.
 
 - Session and transport — `main.py`, `core/application_session.py`, `core/graph_runner.py`, `core/protocol/bridge.py`.
 - Protocol and acceptance — `core/protocol/models.py`, `core/protocol/historical_inputs.py`, `core/protocol/controller.py`, `core/protocol/completion_identity.py`, `core/runtime/execution_driver.py`, `core/runtime/portable_orchestration.py`.
-- Planner — `core/planner.py`, `core/planner_contract.py`, `core/planner_normalization.py`, `core/planner_validation.py`, `core/planner_feedback.py`, `core/planner_revision.py`.
+- Planner — `core/planner/` contains the service, prompt projection, contract, normalization, validation, feedback and revision logic.
 - Brain and diagnostics — `core/brain.py`, `core/brain_normalization.py`, `core/brain_provider.py`, `core/debug.py`.
 - Tests — `tests/test_historical_inputs.py`, `tests/test_planner_contract.py`, `tests/test_planner_runtime_flow.py`.
 - Documentation — this document, `docs/architecture/architecture.md`, and the investigation, Planner and Brain production paths in `docs/implementation`.

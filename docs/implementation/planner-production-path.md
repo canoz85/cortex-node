@@ -32,8 +32,10 @@ A missing authorized execution method is a feasibility failure.
 
 Planner sees registry purposes, inputs, outputs, limits, effects, pagination,
 async behavior and exact collection capability. Brain retains selection guidance
-and executable argument schemas. On semantic steps `primary_tool` is an optional
-authorized hint. Changing only that hint cannot justify a revision. On exact steps
+and executable argument schemas. For semantic work Planner assigns `primary_tool` to explicit methods
+and mutations. Brain chooses the implementation for other work. Controller derives
+required methods and effect authority from the request and clarification.
+Changing only a semantic hint cannot justify a revision. On exact steps
 it identifies the required answer producer. Neither use changes the route-filtered
 tool ceiling. Controller owns dispatch, retries and acceptance.
 
@@ -98,10 +100,17 @@ original authorized request.
 | Clarification resume | Same original request; prior question and latest answer in context; preserved restrictions apply. |
 | REVISE | Accepted base plan, bounded execution-progress projection, trigger/reason, retry and failure facts, and suggested constraints. |
 
-The capability catalog lists each authorized name once. Brief exact-step examples
-reference up to two eligible producers from that catalog. Normalization applies the proposed
-mode within that ceiling. The request is not repeated in context JSON. Retrieval is not repeated
-there either. Base identity is available in the base plan without parallel
+Both configured catalogs render the same authorized facts. The bound schema
+provides step variants, eligible producers and historical references without
+generated examples. Normalization applies the proposed mode within that ceiling.
+The graph passes the authorized request directly. Planner does no ambient retrieval.
+The request appears once as the human message. Retained messages are data.
+Continuity fields already present in recent history are omitted from the memory
+message. Planner should select refs only for missing data needed by a step.
+Brain receives selected records as a labeled system data block. The active step
+is its sole human instruction.
+
+Base identity is available in the base plan without parallel
 `base_plan_id` / `base_revision` prompt keys. Raw execution history is represented
 by bounded progress, without a bookkeeping block explaining omitted raw evidence.
 

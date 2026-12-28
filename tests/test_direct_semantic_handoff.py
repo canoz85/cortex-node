@@ -6,7 +6,7 @@ from core.brain import _build_brain_execution_brief
 from core.finalizer import Finalizer
 from core.finalizer_provider import LangChainFinalAnswerRenderer
 from core.planner import PlannerService, PLANNER_SYSTEM_PROMPT
-from core.planner_contract import PlannerProposal, PlannerProposalResultType, ProposedStep
+from core.planner.contract import PlannerProposal, PlannerProposalResultType, ProposedStep
 from core.protocol.controller import CortexController
 from core.protocol.enums import ControllerDecisionType, ExecutionStatus, PlannerOutcome
 from core.protocol.models import (

@@ -14,7 +14,7 @@ from core.brain_normalization import normalize_brain_output
 from core.completion import CompletionService
 from core.graph_brain import create_brain_node
 from core.graph_controller import create_controller_node
-from core.planner_normalization import normalize_planner_proposal
+from core.planner.normalization import normalize_planner_proposal
 from core.protocol.bridge import build_brain_input
 from core.protocol.controller import CortexController
 from core.protocol.enums import BrainOutcomeKind, ControllerDecisionType
@@ -205,9 +205,9 @@ def test_euler_sample_only_computation(bind_coverage):
     assert finished["controller_decision"].reason == "step_failed_retries_exhausted"
 
 
-def claim(state, label, answer):
+def claim(state, answer):
     record = state["execution_state"].working.tool_execution_history[-1]
-    return dict(deliverable=label, source=record.result.request_id, answer=answer)
+    return dict(source=record.result.request_id, answer=answer)
 
 
 @pytest.mark.parametrize("offset,query,complete", [(100, "item", True), (101, "item", False), (100, "other", False)])
@@ -228,25 +228,27 @@ def test_partial_search_cannot_support_negative_until_same_query_is_complete(off
         "protocol_visible": protocol.model_copy(update={"retry": retry}),
     })
     state = action(controller, state, "brain_step_completed", message="None",
-                   results=[claim(state, "Finding", "None")])
+                   results=[claim(state, "None")])
     assert state["controller_decision"].completion_evidence is None
     assert state["controller_decision"].reason == "retry_step"
     state = page(state, offset, 114, query)
     state = action(controller, state, "brain_step_completed", message="Found",
-                   results=[claim(state, "Finding", "value-113")])
+                   results=[claim(state, "value-113")])
     assert bool(state["controller_decision"].completion_evidence) is complete
 
 
-@pytest.mark.parametrize("case", ["missing", "duplicate", "failed", "truncated", "foreign", "complete"])
+@pytest.mark.parametrize("case", ["missing", "extra", "failed", "truncated", "foreign", "complete"])
 def test_individual_computed_results(case):
     controller, state = start("compute", "Use compute_python for A and B.", ("compute_python",),
                               [("Calculate", "Return both", "semantic")], labels=[["A", "B"]])
     state = observe(controller, state, "compute_python", {"code": "print(sum(range(1, 101)), 3 ** 2)"},
                     {"stdout": "5050 9\n", "stdout_truncated": case == "truncated",
                      "exit_code": int(case == "failed")})
-    results = [claim(state, "A", "The sum is 5,050.")]
+    results = [claim(state, "The sum is 5,050.")]
     if case != "missing":
-        results.append(claim(state, "A" if case == "duplicate" else "B", "Nine"))
+        results.append(claim(state, "Nine"))
+    if case == "extra":
+        results.append(claim(state, "Extra"))
     if case == "foreign":
         results[-1]["source"] = "foreign"
     state = action(controller, state, "brain_step_completed", message="Unsupported extra text", results=results)
@@ -266,7 +268,7 @@ def test_intermediate_collection_needs_observations_but_no_exact_answer_binding(
     state = action(controller, state, "brain_step_completed", message="Everything is complete")
     assert state["controller_decision"].completion_evidence.exact_collection is None
     state = action(controller, state, "brain_step_completed", message="Done",
-                   results=[claim(state, "Finding", "observed")])
+                   results=[claim(state, "observed")])
     assert state["controller_decision"].completed_step_id == "s2"
 
 
@@ -279,7 +281,7 @@ def test_method_cannot_be_replaced_by_successful_unrelated_read():
     assert set(plan.available_tools) == {"compute_python", "read_file"}
     state = observe(controller, state, "read_file", {"path": "sample"}, {"content": "42"})
     state = action(controller, state, "brain_step_completed", message="Done",
-                   results=[claim(state, "Calculate", "42")])
+                   results=[claim(state, "42")])
     assert state["controller_decision"].completion_evidence is None
 
 
@@ -303,7 +305,7 @@ def test_empty_results_need_real_complete_evidence(data, accepted):
                               [("Finding", "Examine matches", "semantic")])
     state = observe(controller, state, "search_text", {"query": "test"}, data)
     state = action(controller, state, "brain_step_completed", message="No matches",
-                   results=[claim(state, "Finding", "None")])
+                   results=[claim(state, "None")])
     assert bool(state["controller_decision"].completion_evidence) is accepted
 
 
@@ -312,5 +314,5 @@ def test_no_result_can_be_substituted_for_a_requested_write():
                               [("Write", "Save the note", "semantic")], route="action", primary="write_file")
     state = observe(controller, state, "read_file", {"path": "a.txt"}, {"content": "hello"})
     state = action(controller, state, "brain_step_completed", message="Done",
-                   results=[claim(state, "Write", "hello")])
+                   results=[claim(state, "hello")])
     assert state["controller_decision"].completion_evidence is None

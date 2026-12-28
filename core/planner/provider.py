@@ -7,12 +7,13 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
-from core.planner import PlannerMessage
-from core.planner_contract import PlannerInvalidOutputError, PlannerProposal, authorized_planner_schema
-from core.planner_feedback import INVALID_STEP_KIND
-from core.planner_normalization import MAX_PROPOSED_STEPS
-from core.planner_limits import MAX_PLANNER_GENERATION_TOKENS, PLANNER_LENGTH_DIAGNOSTIC
-from core.planner_validation import EXACT_PRODUCER_REQUIRED, INVALID_COLLECTION_TARGET
+from core.planner.prompt import PlannerMessage
+from core.planner.contract import (
+    MAX_PLANNER_GENERATION_TOKENS, PLANNER_LENGTH_DIAGNOSTIC,
+    PlannerInvalidOutputError, PlannerProposal, authorized_planner_schema,
+)
+from core.planner.feedback import INVALID_STEP_KIND
+from core.planner.validation import MAX_PROPOSED_STEPS, EXACT_PRODUCER_REQUIRED, INVALID_COLLECTION_TARGET
 from core.debug import log_llm_exchange
 from core.logging.live_status import add_response_usage
 from core.logging.live_status import current_live_status
@@ -59,17 +60,8 @@ def _step_schema_diagnostic(issues: list[dict]) -> str | None:
     return f"Step {index + 1}: {reason}"
 
 
-def _validation_error(error: Exception) -> Exception:
-    # LangChain wraps Pydantic errors; inspect structured errors, never their text.
-    if isinstance(error, OutputParserException) and error.__cause__ is not None:
-        return error.__cause__
-    return error
-
-
-def _schema_diagnostic(error: Exception) -> str:
-    error = _validation_error(error)
-    if isinstance(error, ValidationError):
-        issues = error.errors(include_input=False, include_url=False)
+def _schema_diagnostic(issues: list[dict]) -> str:
+    if issues:
         step_diagnostic = _step_schema_diagnostic(issues)
         if step_diagnostic is not None:
             return step_diagnostic
@@ -91,52 +83,33 @@ def _schema_diagnostic(error: Exception) -> str:
 
 
 def _invalid_schema_output(error: Exception) -> PlannerInvalidOutputError:
-    validation = _validation_error(error)
-    preserve_info = isinstance(validation, ValidationError) and any(
-        issue["loc"] == ("route",) and issue["type"] == "planner_info_route"
-        for issue in validation.errors(include_input=False, include_url=False)
-    )
-    return PlannerInvalidOutputError(_schema_diagnostic(error), preserve_info_route=preserve_info)
+    validation = error.__cause__ if isinstance(error, OutputParserException) else error
+    issues = validation.errors(include_input=False, include_url=False) if isinstance(validation, ValidationError) else []
+    preserve_info = any(issue["type"] == "planner_info_route" for issue in issues)
+    return PlannerInvalidOutputError(_schema_diagnostic(issues), preserve_info_route=preserve_info)
 
 
 def _extract_planner_proposal(exchange, proposal_schema=PlannerProposal) -> PlannerProposal:
-    is_envelope = (
-        isinstance(exchange, dict)
-        and "raw" in exchange
-        and "parsed" in exchange
-    )
+    value = exchange
+    if isinstance(exchange, dict) and "raw" in exchange and "parsed" in exchange:
+        raw = exchange["raw"]
+        metadata = (raw.get("response_metadata") if isinstance(raw, Mapping)
+                    else getattr(raw, "response_metadata", None)) or {}
+        # A parser can repair incomplete JSON even after a length stop.
+        if metadata.get("done_reason") == "length" or metadata.get("finish_reason") == "length":
+            raise PlannerInvalidOutputError(PLANNER_LENGTH_DIAGNOSTIC)
+        value = exchange["parsed"]
+        if value is None:
+            error = exchange.get("parsing_error")
+            if error is not None:
+                raise _invalid_schema_output(error) from error
+            raise PlannerInvalidOutputError("Planner structured output contained no valid proposal")
 
-    if not is_envelope:
-        if isinstance(exchange, PlannerProposal):
-            exchange = exchange.model_dump()
-        return proposal_schema.model_validate(exchange)
+    if isinstance(value, proposal_schema):
+        return value
+    # Scripted transports may return a generic proposal or a mapping.
+    return proposal_schema.model_validate(value.model_dump() if isinstance(value, PlannerProposal) else value)
 
-    raw = exchange.get("raw")
-    metadata = (
-        raw.get("response_metadata", {}) if isinstance(raw, Mapping)
-        else getattr(raw, "response_metadata", {})
-    ) or {}
-    if metadata.get("done_reason") == "length" or metadata.get("finish_reason") == "length":
-        # Parsers can repair incomplete JSON. A length-terminated generation is
-        # not a completed proposal, even if the parser produced a typed value.
-        raise PlannerInvalidOutputError(PLANNER_LENGTH_DIAGNOSTIC)
-
-    parsed = exchange.get("parsed")
-
-    if parsed is not None:
-        if isinstance(parsed, PlannerProposal):
-            parsed = parsed.model_dump()
-
-        return proposal_schema.model_validate(parsed)
-
-    parsing_error = exchange.get("parsing_error")
-
-    if parsing_error is not None:
-        raise _invalid_schema_output(parsing_error) from parsing_error
-
-    raise PlannerInvalidOutputError(
-        "Planner structured output contained no valid proposal"
-    )
 
 class LangChainPlannerProvider:
     def __init__(self, *, planner_llm, show_raw_llm: bool = False):
@@ -149,9 +122,10 @@ class LangChainPlannerProvider:
         self,
         messages: tuple[PlannerMessage, ...],
     ) -> PlannerProposal:
+        header = messages[0]
         status = current_live_status()
         if status is not None:
-            attempt = messages[0].attempt if messages else None
+            attempt = header.attempt
             if attempt and attempt > 1:
                 previous = status.snapshot()
                 if previous.stage != "planner" or not previous.detail.startswith(f"retry {attempt}/"):
@@ -168,11 +142,10 @@ class LangChainPlannerProvider:
         ]
 
         try:
-
             proposal_schema = authorized_planner_schema(
-                messages[0].available_tools if messages else (),
+                header.available_tools,
                 max_steps=MAX_PROPOSED_STEPS,
-                historical_refs=tuple(source.ref for source in messages[0].history_sources) if messages else (),
+                historical_refs=tuple(source.ref for source in header.history_sources),
             )
             structured = self.planner_llm.with_structured_output(
                 proposal_schema, method="json_schema", include_raw=True,
@@ -186,19 +159,17 @@ class LangChainPlannerProvider:
                 operation="plan",
                 messages=provider_messages,
                 response=raw,
-                execution_id=messages[0].execution_id if messages else None,
+                execution_id=header.execution_id,
                 enabled=self.show_raw_llm,
-                history_sources=messages[0].history_sources if messages else (),
+                history_sources=header.history_sources,
                 proposal=exchange.get("parsed", exchange) if isinstance(exchange, dict) else exchange,
                 invocation={
                     "num_predict": MAX_PLANNER_GENERATION_TOKENS,
-                    "attempt": messages[0].attempt if messages else None,
+                    "attempt": header.attempt,
                 },
             )
-                
+
             return _extract_planner_proposal(exchange, proposal_schema)
 
-        except PlannerInvalidOutputError:
-            raise
         except (ValidationError, OutputParserException) as exc:
             raise _invalid_schema_output(exc) from exc

@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 
 from core.planner import PlannerService, PLANNER_SYSTEM_PROMPT
-from core.planner import planner_capability_guidance, planning_request_context
-from core.planner_feedback import PLANNING_FEEDBACK_HEADER
-from core.planner_normalization import normalize_planner_proposal
+from core.planner import planning_request_context
+from core.planner.feedback import PLANNING_FEEDBACK_HEADER
+from core.planner.normalization import normalize_planner_proposal
 from core.protocol.bridge import build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import BrainOutcome, ControllerDecisionType, PlannerOutcome, PlanningFailureCategory
@@ -82,7 +82,7 @@ def test_retry_feedback_is_typed_and_separate_from_all_other_context():
     assert constraints == {"controller_planning_constraints": ["Inspect only approved paths"]}
     assert all(not message.content.startswith("RETRIEVED KNOWLEDGE") for message in messages)
     memory = json.loads(section(messages, "PLANNER MEMORY CONTEXT").split("\n", 1)[1])
-    assert memory == {"planner_memory_context": original.context.planner_memory_context.model_dump(mode="json")}
+    assert memory == {"planner_memory_context": original.context.planner_memory_context.model_dump(mode="json", exclude_defaults=True)}
     feedback = section(messages, PLANNING_FEEDBACK_HEADER)
     assert json.loads(feedback.split("\n", 1)[1]) == retry.feedback.model_dump()
     assert sum(retry.feedback.message in message.content for message in messages) == 1
@@ -326,9 +326,9 @@ def test_nonempty_history_clarification_and_suggestions_are_preserved():
 
 
 def test_runtime_semantics_do_not_promise_exclusive_tools_or_complete_evidence():
-    assert "Omit primary_tool for semantic steps unless" in PLANNER_SYSTEM_PROMPT
+    assert "Omit primary_tool for other semantic work" in PLANNER_SYSTEM_PROMPT
     assert "bounded prior tool evidence" in PLANNER_SYSTEM_PROMPT
-    assert "prior accepted semantic results are not\n  automatically projected" in PLANNER_SYSTEM_PROMPT
+    assert "Prior semantic answers may be unavailable" in PLANNER_SYSTEM_PROMPT
     assert "Dependencies express prerequisites" in PLANNER_SYSTEM_PROMPT
     assert "make no change when its guard is false" in PLANNER_SYSTEM_PROMPT
     assert "Combine evidence acquisition and interpretation" in PLANNER_SYSTEM_PROMPT
@@ -346,20 +346,6 @@ def test_compact_cards_preserve_decisive_git_search_and_async_limits():
     assert "Submission is not completion; poll history for outputs" in cards["run_comfy_workflow"]["limits"]
     assert "not live workspace" in " ".join(cards["rag_search"]["limits"])
     assert "not live workspace" in " ".join(cards["read_knowledge_file"]["limits"])
-
-
-@pytest.mark.parametrize("user_request,expected", [
-    ("Generate a cat image and save it", True),
-    ("Bir kedi görsel üret ve kaydet", True),
-    ("Use run_comfy_workflow for a landscape", True),
-    ("Replace TEMP with FINAL in notes.txt", False),
-    ("Read the ComfyUI documentation", False),
-])
-def test_comfy_extra_prose_is_selected_only_for_generation_surface(user_request, expected):
-    tools = frozenset({"run_comfy_workflow"})
-    assert bool(planner_capability_guidance("action", tools, user_request)) is expected
-    assert not planner_capability_guidance("info", tools, user_request)
-    assert not planner_capability_guidance("action", frozenset(), user_request)
 
 
 def test_retrieval_can_never_be_promoted_to_feedback_by_a_text_prefix():

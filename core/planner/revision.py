@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from core.protocol.enums import PlanningOperation, StepStatus
 from core.protocol.models import ExecutionPlan, ExecutionStep, PlanningRequest
-from core.planner_validation import PlanValidationError, authorized_completed_steps
+from core.planner.validation import PlanValidationError, authorized_completed_steps
 
 
 @dataclass(frozen=True)

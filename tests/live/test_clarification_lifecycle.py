@@ -2,7 +2,7 @@ from core.graph import build_app
 from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY
 from core.graph_runner import run_prompt
 from core.memory.models import ConversationMemory
-from core.planner_memory import project_planner_memory
+from core.planner.memory import project_planner_memory
 from core.protocol.models import PlannerMemoryContext
 
 

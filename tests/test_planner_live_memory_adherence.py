@@ -7,7 +7,7 @@ import pytest
 from langchain_ollama import ChatOllama
 
 from core.planner import PlannerService
-from core.planner_provider import LangChainPlannerProvider
+from core.planner.provider import LangChainPlannerProvider
 from core.protocol.controller import CortexController
 from core.protocol.enums import PlannerOutcome, WorkerRole
 from core.protocol.models import (

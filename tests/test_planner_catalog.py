@@ -8,7 +8,7 @@ import pytest
 
 import main
 from core.graph import build_app
-from core.planner import PLANNER_SYSTEM_PROMPT, PlannerService, exact_step_examples
+from core.planner import PLANNER_SYSTEM_PROMPT, PlannerService
 from core.protocol.controller import CortexController
 from core.protocol.models import PlanningCapabilities
 from test_planner_boundary_hardening import revision_context
@@ -74,21 +74,17 @@ def test_v1_round_trips_the_entire_projection_and_is_deterministic():
     assert catalogs[0].splitlines().count("Mutating") == 1
 
 
-def test_default_prompt_is_v0_and_v1_changes_only_catalog_and_effect_wording():
+def test_default_prompt_is_v0_and_v1_changes_only_catalog():
     request = planner_input()
     messages, result = render(request)
     assert render(request, catalog_format="v0") == (messages, result)
     original = json.dumps(planning_capability_projection(request.capabilities.available_tools),
                           ensure_ascii=False, separators=(",", ":"))
     assert messages[0].content == PLANNER_SYSTEM_PROMPT.format(
-        route="undetermined", available_capabilities=original, capability_guidance="",
-        exact_examples=exact_step_examples(planning_capability_projection(request.capabilities.available_tools)),
+        route="undetermined", available_capabilities=original,
     )
-    assert "Exclude every mutating=true capability" in messages[0].content
     compact, compact_result = render(request, catalog_format="v1")
-    assert compact[0].content == messages[0].content.replace(original, catalog(compact[0])).replace(
-        "every mutating=true capability", "every capability in the Mutating group"
-    )
+    assert compact[0].content == messages[0].content.replace(original, catalog(compact[0]))
     assert compact[0].available_tools == messages[0].available_tools
     assert compact[1:] == messages[1:]
     assert compact_result == result

@@ -414,7 +414,6 @@ class BrainInput(ImmutableProtocolModel):
 class SupportedResult(ImmutableProtocolModel):
     """One proposed finding and its checkable source, never trusted provenance."""
 
-    deliverable: str = Field(min_length=1)
     answer: str = Field(min_length=1)
     source: str = Field(min_length=1, description="Captured tool request_id")
 

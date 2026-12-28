@@ -5,9 +5,9 @@ import os
 import pytest
 import subprocess
 import sys
-from core.planner import AmbientRetrievalEligibility, PlannerService, ambient_retrieval_eligibility
-from core.planner_contract import PlannerInvalidOutputError
-from core.planner_normalization import normalize_planner_proposal
+from core.planner import PlannerService
+from core.planner.contract import PlannerInvalidOutputError
+from core.planner.normalization import normalize_planner_proposal
 from core.protocol.enums import (
     PlannerOutcome,
     PlanningFailureCategory,
@@ -293,9 +293,8 @@ def test_unexposed_specialized_runtime_state_fails_without_workspace_fallback():
     assert result.outcome == PlannerOutcome.FAILED
     assert result.failure_category == PlanningFailureCategory.UNPLANNABLE
     prompt = provider.messages[0][0].content
-    assert "Some requested state is owned by a specialized runtime subsystem" in prompt
-    assert "Do not substitute workspace/file discovery, RAG or" in prompt
-    assert "return PLANNING_FAILED" in prompt
+    assert "capability exposing the requested state" in prompt
+    assert "PLANNING_FAILED" in prompt
     assert "find_files" in _planner_facing_tools(provider)  # Exposed, but not semantically valid.
 
 
@@ -376,28 +375,6 @@ def test_knowledge_and_uncertain_requests_do_not_enable_ambient_rag():
         assert all("RETRIEVED KNOWLEDGE" not in message.content for message in provider.messages[0])
 
 
-def test_missing_runtime_capability_does_not_enable_ambient_rag():
-    request = planner_input().model_copy(
-        update={
-            "context": ExecutionContext(
-                user_request="git status",
-                role=WorkerRole.PLANNER,
-            ),
-            "capabilities": PlanningCapabilities(
-                available_tools=("rag_search",),
-            ),
-        }
-    )
-
-    assert (
-        ambient_retrieval_eligibility(
-            request,
-            route="info",
-        )
-        == AmbientRetrievalEligibility.NONE
-    )
-
-
 @pytest.mark.parametrize("route", ["info", "action", "conversation", "clarify"])
 def test_revise_skips_ambient_retrieval_on_all_routes(route):
     base = ExecutionPlan(
@@ -437,20 +414,6 @@ def test_revise_skips_ambient_retrieval_on_all_routes(route):
     )
 
     assert retrieval_calls == []
-
-
-@pytest.mark.parametrize(
-    "route",
-    ["info", "action", "conversation", "clarify"],
-)
-def test_all_routes_are_ambient_rag_ineligible(route):
-    assert (
-        ambient_retrieval_eligibility(
-            planner_input(),
-            route=route,
-        )
-        == AmbientRetrievalEligibility.NONE
-    )
 
 
 def test_planner_context_omits_both_prefilled_and_lazy_ambient_retrieval():
@@ -729,100 +692,20 @@ def test_planning_request_requires_explicit_episode_identity():
         )
 
 
-def test_comfy_guidance_requires_action_route_authorization_and_relevant_request():
-    capabilities = PlanningCapabilities(
-        available_tools=(
-            "list_files",
-            "run_comfy_workflow",
-            "get_comfy_history",
-            "download_comfy_output_image",
-        )
-    )
-
-    ordinary = FakeProvider()
-
-    ordinary_request = planner_input().model_copy(
-        update={
-            "capabilities": capabilities,
-            "context": ExecutionContext(
-                user_request="Generate an image of a cat and then download to cat.png",
-                role=WorkerRole.PLANNER,
-            ),
-        }
-    )
-
-    service(ordinary).run(
-        ordinary_request.model_copy(update={"planner_route": "info"})
-    )
-
-    assert (
-        "CAPABILITY-SPECIFIC GUIDANCE"
-        not in ordinary.messages[0][0].content
-    )
-
-    image = FakeProvider()
-
-    image_request = planner_input().model_copy(
-        update={
-            "capabilities": capabilities,
-            "context": ExecutionContext(
-                user_request="Generate an image of a cat and then download to cat.png",
-                role=WorkerRole.PLANNER,
-            ),
-        }
-    )
-
-    service(image).run(
-        image_request.model_copy(update={"planner_route": "action"})
-    )
-
-    prompt = image.messages[0][0].content
-
-    assert (
-        "CAPABILITY-SPECIFIC GUIDANCE — COMFYUI GENERATION"
-        in prompt
-    )
-    assert "run_comfy_workflow" in prompt
-
-    fragment = prompt.split(
-        "CAPABILITY-SPECIFIC GUIDANCE — COMFYUI GENERATION:",
-        1,
-    )[1]
-
-    submission = fragment.index(
-        "run_comfy_workflow"
-    )
-    history = fragment.index(
-        "get_comfy_history",
-        submission,
-    )
-    download = fragment.index(
-        "download_comfy_output_image",
-        history,
-    )
-
-    assert submission < history < download
-
-    unrelated_action = FakeProvider()
-
-    unrelated_request = planner_input().model_copy(
-        update={
-            "capabilities": capabilities,
-            "context": ExecutionContext(
-                user_request="perform the authorized action",
-                role=WorkerRole.PLANNER,
-            ),
-        }
-    )
-
-    service(unrelated_action).run(
-        unrelated_request.model_copy(update={"planner_route": "action"})
-    )
-
-    assert (
-        "CAPABILITY-SPECIFIC GUIDANCE — COMFYUI GENERATION"
-        not in unrelated_action.messages[0][0].content
-    )
+def test_generation_dependencies_are_described_only_by_authorized_cards():
+    request = planner_input(context=ExecutionContext(
+        user_request="Generate an image of a cat and then download to cat.png", role=WorkerRole.PLANNER,
+    )).model_copy(update={"capabilities": PlanningCapabilities(available_tools=(
+        "run_comfy_workflow", "get_comfy_history", "download_comfy_output_image",
+    ))})
+    provider = FakeProvider()
+    for route in ("info", "action"):
+        service(provider).run(request.model_copy(update={"planner_route": route}))
+        message = provider.messages[-1][0]
+        assert "CAPABILITY-SPECIFIC GUIDANCE" not in message.content
+        assert "get_comfy_history" in message.available_tools
+        assert ("run_comfy_workflow" in message.content) == (route == "action")
+        assert ("Needs output identity from generation history" in message.content) == (route == "action")
 
 
 def test_service_runs_with_framework_imports_blocked():
@@ -840,7 +723,7 @@ class Block(importlib.abc.MetaPathFinder):
             "langgraph",
             "ollama",
             "core.graph",
-            "core.planner_provider",
+            "core.planner.provider",
         )):
             raise AssertionError(fullname)
 

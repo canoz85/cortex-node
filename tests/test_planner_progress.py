@@ -1,6 +1,6 @@
 """Deterministic bounded Planner progress projection regressions."""
 
-from core.planner_progress import (
+from core.planner.progress import (
     MAX_ACTION_GROUPS, MAX_ARGUMENT_CHARS, MAX_MESSAGE_CHARS,
     MAX_RESULT_SUMMARY_CHARS, MAX_SOURCE_REQUEST_IDS, build_planner_progress,
 )

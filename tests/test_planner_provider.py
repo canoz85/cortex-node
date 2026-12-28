@@ -2,8 +2,8 @@
 
 import json
 import pytest
-from core.planner_contract import PlannerProposal
-from core.planner_provider import LangChainPlannerProvider
+from core.planner.contract import PlannerProposal
+from core.planner.provider import LangChainPlannerProvider
 from langchain_core.messages import AIMessage
 from types import SimpleNamespace
 

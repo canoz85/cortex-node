@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from core.completion import CompletionService
-from core.planner_revision import RevisionRejection, reconcile_revision
+from core.planner.revision import RevisionRejection, reconcile_revision
 from core.protocol.completion_identity import accepted_step
 from core.protocol.controller import record_completion_state
 from core.protocol.enums import ControllerDecisionType, PlanningOperation

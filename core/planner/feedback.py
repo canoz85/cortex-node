@@ -2,8 +2,8 @@
 
 import re
 
-from core.planner_limits import PLANNER_LENGTH_DIAGNOSTIC
-from core.planner_validation import (
+from core.planner.contract import PLANNER_LENGTH_DIAGNOSTIC
+from core.planner.validation import (
     EXACT_PRODUCER_REQUIRED, INFO_REQUIRES_RUNTIME_EVIDENCE, INVALID_COLLECTION_TARGET,
 )
 from core.protocol.enums import PlanningFailureCategory

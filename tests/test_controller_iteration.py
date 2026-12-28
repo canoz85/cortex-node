@@ -192,7 +192,7 @@ def supported_step(state, answer):
     working = state.working.model_copy(update={"tool_execution_history": (*state.working.tool_execution_history, record)})
     return state.model_copy(update={"working": working}), BrainResult(
         outcome=BrainOutcome.STEP_COMPLETED, step_id=step.step_id, message=answer,
-        results=({"deliverable": step.title, "source": step.step_id, "answer": answer},),
+        results=({"source": step.step_id, "answer": answer},),
     )
 
 

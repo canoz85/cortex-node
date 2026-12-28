@@ -73,7 +73,7 @@ class Replay(StructuredModel):
         row = json.loads(view.split("\n", 1)[1])["current_attempts"][-1]
         return AIMessage(content="", tool_calls=[{
             "id": "done", "name": "brain_step_completed", "args": {"message": "private-reply", "results": [{
-                "deliverable": "private-title", "answer": "private-reply", "source": row["request_id"]}]},
+                "answer": "private-reply", "source": row["request_id"]}]},
         }])
 
 

@@ -282,7 +282,7 @@ def _build_execution_messages(
     block = historical_block(brain_input)
     budget = PAYLOAD_CHARS
     if block:
-        messages.append(BrainMessage(role="human", content=block))
+        messages.append(BrainMessage(role="system", content=block))
         # Variable, potentially token-dense data shares a bounded envelope.
         budget = HISTORY_AND_EVIDENCE_BYTES - len(block.encode("utf-8"))
     if brain_input.coverage_assessment is not None:
@@ -319,7 +319,8 @@ def _build_brain_execution_brief(
     if current_step.deliverables and current_step.deliverable_kind == "semantic":
         payload["deliverables"] = current_step.deliverables
         payload["completion"] = (
-            "Answer each deliverable using the requested inputs and cite its supporting request_id. "
+            "Return one result per deliverable in the listed order. Use the requested inputs. "
+            "Each result contains only answer and source (the supporting request_id). "
             "Check that the evidence covers the actual target, not just a sample. Continue incomplete evidence."
         )
     if brain_input.active_plan and brain_input.active_plan.required_methods:

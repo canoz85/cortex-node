@@ -8,18 +8,18 @@ import pytest
 from langchain_ollama import ChatOllama
 from ollama._types import ChatRequest
 
-from core.planner import PlannerMessage, PlannerService, exact_step_examples
-from core.planner_contract import PlannerInvalidOutputError, PlannerProposal, authorized_planner_schema
-from core.planner_feedback import PLANNING_FEEDBACK_HEADER, planner_retry_feedback
-from core.planner_normalization import MAX_PROPOSED_STEPS, normalize_planner_proposal
-from core.planner_provider import LangChainPlannerProvider, _extract_planner_proposal
+from core.planner import PlannerMessage, PlannerService
+from core.planner.contract import PlannerInvalidOutputError, PlannerProposal, authorized_planner_schema
+from core.planner.feedback import PLANNING_FEEDBACK_HEADER, planner_retry_feedback
+from core.planner.normalization import normalize_planner_proposal
+from core.planner.validation import MAX_PROPOSED_STEPS
+from core.planner.provider import LangChainPlannerProvider, _extract_planner_proposal
 from core.protocol.enums import ControllerDecisionType as Decision, PlannerOutcome, PlanningFailureCategory
 from core.protocol.controller import CortexController
 from core.protocol.historical_inputs import check_inputs, source_for
 from core.protocol.models import ExecutionContext, PlannerResult, PlanningCapabilities
 from test_controller_planning import authorize, controller, initial_input, result_input
 from test_planner_service import FakeProvider, planner_input
-from tools.registry import planning_capability_projection
 
 
 def proposal(count=1, tool="read_file"):
@@ -129,7 +129,7 @@ def test_no_authorized_tools_allows_direct_response_but_no_executable_steps():
 
 
 def test_extraction_revalidates_parsed_domain_proposals_and_normalizer_keeps_membership_guard():
-    from core.planner_contract import authorized_planner_schema
+    from core.planner.contract import authorized_planner_schema
 
     schema = authorized_planner_schema(("read_file",), max_steps=MAX_PROPOSED_STEPS)
     domain = PlannerProposal.model_validate(proposal(tool="none"))
@@ -282,19 +282,11 @@ def test_recorded_exact_failures_retry_with_info_route_and_producer_diagnostic()
     (("source_list",), {"SemanticStep", "ExactUnscopedStep"}),
     (("search_text", "source_list", "read_file"), {"SemanticStep", "ExactTargetStep", "ExactUnscopedStep"}),
 ])
-def test_schema_and_examples_follow_authorized_categories(tools, expected):
+def test_schema_follows_authorized_categories(tools, expected):
     schema = authorized_planner_schema(tools, max_steps=4).model_json_schema()
     reordered = authorized_planner_schema(tuple(reversed(tools)) + tools, max_steps=4).model_json_schema()
     assert json.dumps(schema) == json.dumps(reordered)
     assert set(schema["$defs"]) - {"PlannerProposalResultType"} == expected
-    examples = exact_step_examples(planning_capability_projection(tools))
-    rows = [json.loads(line) for line in examples.splitlines()[1:]]
-    assert len(rows) == len(expected - {"SemanticStep"})
-    for step in rows:
-        assert step["primary_tool"] in tools
-        authorized_planner_schema(tools, max_steps=4).model_validate({
-            "result": "PLAN_PROPOSED", "steps": [dict(step, step_id="example", title="Example", description="Example")],
-        })
     for name in expected:
         variant = schema["$defs"][name]
         assert variant["additionalProperties"] is False
