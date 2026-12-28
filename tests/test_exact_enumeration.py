@@ -8,8 +8,8 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from core.brain import BrainService
-from core.brain_evidence_policy import MAX_CURRENT_ATTEMPT_RECORDS
-from core.brain_provider import LangChainBrainProvider
+from core.brain.evidence import MAX_CURRENT_ATTEMPT_RECORDS
+from core.brain.provider import LangChainBrainProvider
 from core.finalizer import Finalizer
 from core.finalizer_provider import LangChainFinalAnswerRenderer
 from core.models import ToolOutputEnvelope
@@ -405,7 +405,7 @@ def test_invalid_selectors_request_specific_planning_correction(tool, target):
 
 
 def test_effective_filters_reach_brain_without_registry_paths():
-    from core.brain import _build_brain_execution_brief
+    from core.brain.prompt import _build_brain_execution_brief
     payload = proposal(tool="find_files")
     payload["steps"][0]["collection_target"] = {"pattern": "*.py"}
     request = planner_input().model_copy(update={"capabilities": PlanningCapabilities(available_tools=("find_files",))})

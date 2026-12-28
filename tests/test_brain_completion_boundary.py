@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.brain import BrainService
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.planner import PlannerService
 from core.protocol.completion_identity import evidence_identity
 from core.protocol.controller import CortexController
@@ -29,7 +29,7 @@ from tools.file_ops import get_file_tools
 
 def input_for(state, result=None):
     return controller_input(state, result).model_copy(update={
-        "context": ExecutionContext(user_request="In x.txt replace night with day."),
+        "context": ExecutionContext(user_request="Patch x.txt with the replacement of night by day."),
     })
 
 
@@ -51,13 +51,13 @@ def patched_completion(tmp_path):
         native_action("find_files", {"path": "", "pattern": "x.txt", "recursive": True}),
         native_action("read_file", {"path": "x.txt"}),
         native_action("apply_patch", {"path": "x.txt", "old_text": "night", "new_text": "day"}),
-        native_action("brain_step_completed", {"message": summary}),
+        native_action("brain_step_completed", {"results": [summary]}),
     )
     proposal = {
         "result": "PLAN_PROPOSED", "route": "action", "objective": "Replace night with day", "message": "",
         "steps": [{"step_id": "patch", "title": "Patch x.txt",
                    "description": "Replace the single occurrence of night with day in x.txt.",
-                   "deliverable_kind": "semantic", "primary_tool": "apply_patch", "dependencies": []}],
+                   "deliverable_kind": "semantic", "primary_tool": "apply_patch", "deliverables": ["Change"], "dependencies": []}],
     }
     planner = PlannerService(provider=FakeProvider(proposal))
     brain = BrainService(provider=LangChainBrainProvider(brain_llm=model, executable_tools=tools),
@@ -89,7 +89,7 @@ def patched_completion(tmp_path):
     assert "artifacts" not in receipt.data
     evidence_message = next(m for m in model.calls[-1] if m.content.startswith("Execution evidence v1:"))
     displayed = json.loads(evidence_message.content.split("\n", 1)[1])["current_attempts"][2]
-    assert displayed["record_index"] == 2
+    assert "record_index" not in displayed and "request_id" not in displayed
     assert displayed["artifacts"] == [art.model_dump(exclude_none=True) for art in records[2].artifacts]
     assert displayed["artifacts"][0]["path"] == "x.txt"
     assert "artifacts" not in displayed["evidence"]
@@ -111,7 +111,7 @@ def test_semantic_patch_completion_binds_all_provenance_without_reexecuting_muta
     assert (evidence.execution_id, evidence.plan_id, evidence.plan_revision, evidence.step_id) == (
         protocol.identity.execution_id, protocol.active_plan.plan_id, protocol.active_plan.revision, "patch",
     )
-    assert evidence.summary == case.summary
+    assert evidence.summary == f"Change: {case.summary}"
     assert evidence.tool_request_ids == tuple(record.result.request_id for record in records)
     assert evidence.evidence_id == evidence_identity(records)
     assert evidence.exact_collection is None

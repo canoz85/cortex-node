@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import Field, ValidationError
 
-import core.brain_batch_policy as policy
-import core.brain_provider as provider_module
+import core.tool_batch_policy as policy
+import core.brain.provider as provider_module
 import core.protocol.controller as controller_module
 import tools.registry as registry_module
 from core.models import ReadFileRequest

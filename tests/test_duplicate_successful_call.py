@@ -10,9 +10,10 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
-from core.brain import BrainService, _build_execution_messages
-from core.brain_normalization import normalize_brain_output
-from core.brain_provider import LangChainBrainProvider
+from core.brain import BrainService
+from core.brain.prompt import _build_execution_messages
+from core.brain.normalization import normalize_brain_output
+from core.brain.provider import LangChainBrainProvider
 from core.finalizer import Finalizer
 from core.protocol.bridge import build_brain_input, build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_provider as provider_module
+import core.brain.provider as provider_module
 import tools.registry as registry_module
 from tools.registry import get_tool_definition
 

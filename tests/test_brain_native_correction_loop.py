@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_normalization as normalization
-from core.brain_provider import LangChainBrainProvider
+import core.brain.normalization as normalization
+from core.brain.provider import LangChainBrainProvider
 from core.logging.live_status import LiveStatus
 from core.protocol.bridge import build_brain_input
 from core.protocol.enums import BrainOutcomeKind as Kind

@@ -411,13 +411,6 @@ class BrainInput(ImmutableProtocolModel):
     coverage_assessment: CoverageAssessment | None = None
 
 
-class SupportedResult(ImmutableProtocolModel):
-    """One proposed finding and its checkable source, never trusted provenance."""
-
-    answer: str = Field(min_length=1)
-    source: str = Field(min_length=1, description="Captured tool request_id")
-
-
 class StepCompletionEvidence(ImmutableProtocolModel):
     """Runtime-bound provenance for a semantic Brain completion claim."""
 
@@ -490,7 +483,7 @@ class BrainOutcome(ImmutableProtocolModel):
     tool_requests: tuple[ToolRequest, ...] | None = Field(default=None, min_length=2)
     replan_request: ReplanRequest | None = None
     completion_evidence: StepCompletionEvidence | None = None
-    results: tuple[SupportedResult, ...] = ()
+    results: tuple[str, ...] = ()
     error_code: str | None = None
     usage: BrainUsage = Field(default_factory=BrainUsage)
     # Proposed status never selects an outcome.

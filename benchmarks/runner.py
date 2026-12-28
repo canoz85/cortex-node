@@ -17,7 +17,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.graph import build_app
 from core.graph_runner import run_prompt
 from core.logging.live_status import LiveStatus

@@ -14,11 +14,36 @@ The original investigation below describes the pre-refactoring snapshot. These u
 | 6 and 9. Inspection and recovery | Partial in Phase 3 | Fully visible paginated evidence can redirect the model to continuation. Repeated or exhausted local actions are withdrawn for that dispatch. A model that persists fails explicitly without a fresh inspection budget. Whole-record omission, general retry identity and combined cost accounting remain open. |
 | 17. Retired paths | Partial in Phases 1 and 2 | Commits `20fb8d9` and `adeafd9` removed routing constants, the unused tool-name helper, redundant validation, the rethrow wrapper and obsolete summary rendering. Configuration and session I/O moved out of the CLI. The SAP factory remains. Phase 5 removed ambient Planner retrieval from the graph. |
 | 18. Behavioral coverage | Partial in Phase 3 | Added offline boundary cases for the iteration ceiling, application commits, sensitive worker handoffs and a synthetic 100-of-114 search. Broader test consolidation remains open. |
-| 1. Semantic acceptance | Partial in Phase 4 | The Controller checks deliverable coverage and scoped evidence references. Brain assesses whether results answer the request. Exact enumeration stays on the existing collection contract. General semantic entailment remains open. |
+| 1. Semantic acceptance | Revised in Phase 6 | Controller checks scoped output, completeness and answer count. Brain assesses meaning. Exact collections retain deterministic binding. |
 | 2. Effect authority | Implemented for explicit operations and targets in Phase 4 | Controller acceptance derives methods and effect targets from the human request and clarification. Plan selection, batch authorization, continuation and runtime dispatch respect the resulting ceiling. An action route grants no target. |
 | 10. Mutation replay | Deferred | The step-local duplicate guard remains. A changed step or revision needs durable effect identity and reconciliation before the runtime can distinguish a requested repeat from replay. |
-| 7, 8, 11, 12, 15 and 16 | Open | Dependency projection, presentation preferences, runtime consolidation, revision snapshots and telemetry remain separate work. |
-| 13 and 14. Provider and prompt | Partial in Phase 5 | The provider reuses bound proposals. Planner shares instructions across catalogs and omits generated examples. Brain provider recovery remains separate. |
+| 7. Dependency projection | Partial in Phase 6 | Brain sees eligible active records and completed direct dependencies. No new dependency summaries are generated. |
+| 8, 11, 12, 15 and 16 | Open | Presentation preferences, runtime consolidation, revision snapshots and telemetry remain separate work. |
+| 13 and 14. Provider and prompt | Partial in Phases 5 and 6 | Planner shares instructions across catalogs. Brain shares invocation and parsing paths and uses shorter instructions. Provider recovery remains bounded. |
+
+### Phase 6 outcome
+
+Baseline `8e665ef` already allowed paraphrases and assigned labels by position. Brain still had to return a summary plus an answer and exact request ID for every semantic deliverable. It could also see unrelated prior successes and failures. Phase 6 removes the duplicate summary and per-answer citations from the bound semantic schema. Brain returns ordered answer strings. Controller assigns accepted labels and binds the full active-step capture history, including failed attempts, to its existing request IDs and evidence digest. Completed dependencies retain their own provenance.
+
+**Execution and evidence.** The provider uses one invocation path for initial generation, local lookups and existing corrections. Python and Gemma lifecycle recovery share a parser. JSON recovery shares strict decoding. Native call shape checks are centralized, and the provider uses bound schemas without a second production catalog lookup for batch candidates. Normalization still checks batch policy and duplicate calls before creating requests. Controller and runtime authorization remain independent.
+
+Projection, source observations and local lookup now share the execution, plan and revision scope of the active step and its completed direct dependencies. Display windows still apply after selection. Ordinary rows omit request IDs, scope metadata and record indices. Dispatch-local aliases address inspection and search only. The specialized source observation history retains origin and supersession IDs. Raw records, pagination, artifacts, historical input binding and Planner selection are unchanged.
+
+**Acceptance.** Successful terminal calls with successful exit status supply candidate observations. Supporting acquisition needs output. Semantic deliverables need a nonblank answer each and eligible captured output from the step or completed prerequisites. Required methods must produce output, including nonblank stdout for computation. The Controller still checks authorized operations and targets, gap-free pagination, truncation, configured coverage and exact collection provenance. A tool success alone cannot complete a requested deliverable. Brain judges relevance and correctness. Shadow Verifier remains advisory.
+
+**Measurements.** Static characters measured from the unexpanded system template and native contract, excluding dynamic step data, batch guidance, schemas and transport.
+
+| Component | Phase 5 | Phase 6 |
+|---|---:|---:|
+| System template | 6,818 | 1,655 |
+| Native contract | 891 | 356 |
+| Combined | 7,709 | 2,011 |
+
+The combined instructions shrank 73.9%. Production diff against the baseline across eight Python files added 207 lines and deleted 456, a net reduction of 249 lines.
+
+**Focused offline regression.** The 19-file selection covered semantic replay, provenance, mutation, Brain projection, local access, native and textual responses, corrections and batches. Windows denied pytest access to its temporary directory during the initial attempt. The identical selection ran with a fresh directory outside the sandbox before any edits. It returned 553 passes, 11 failures and one warning. Five assertions expected generic repair language where the provider preserved the named action. Three replay fixtures requested a write under a read-only user intent and stopped before dispatch. One assertion expected status text without the step title. One framework isolation check encountered the registry import of LangChain. One date fixture lacked its completed dependency. That fixture was corrected after the run and remains unverified. No further run, coverage measurement or live inference was performed.
+
+**Limits and compatibility.** Answer order matters. Evidence availability cannot establish which observation supports each statement or detect a plausible but incorrect answer. A partial stream can still block a narrower conclusion. Missing dependency declarations or unscoped older records can hide useful context. Existing display limits can omit captured records. Integrations supplying the old result objects or consuming removed display metadata must adapt. In-flight worker payloads with the old shape may fail deserialization. Accepted completion evidence keeps its existing format. Live model behavior remains unverified.
 
 ### Phase 5 outcome
 

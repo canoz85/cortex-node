@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping, Protocol
 
-from core.protocol.completion_identity import evidence_identity, requirement_scope, plan_validation_identity, eligible_records, accepted_step, binding_for
+from core.protocol.completion_identity import (
+    accepted_step, binding_for, completed_dependencies, eligible_records, evidence_identity,
+    plan_validation_identity, requirement_scope,
+)
 from core.planner.validation import effect_key
 from core.protocol.models import CoverageAssessment, ResolvedCoverage, AcceptedRequirement
 
@@ -56,8 +59,15 @@ def _successful(record):
             and (not isinstance(result.data, dict) or result.data.get("exit_code", 0) == 0))
 
 
+def _has_output(record):
+    data = record.result.data
+    if record.tool_name == "compute_python":
+        return isinstance(data, dict) and isinstance(data.get("stdout"), str) and bool(data["stdout"].strip())
+    return data is not None or bool(record.result.artifacts)
+
+
 def supported_summary(context, records):
-    """Check the actual completion claim, after any provider coverage check."""
+    """Check observable prerequisites and format answers in accepted plan order."""
     plan, step = context.active_plan, context.active_step
     usable = [r for r in records if _successful(r)]
     if step.deliverable_kind == "semantic" and not _complete_pages(usable):
@@ -65,45 +75,35 @@ def supported_summary(context, records):
     history = eligible_records(context.identity, plan, context.tool_execution_history)
     if all(s == step or s.status == "completed" for s in plan.steps):
         successful = [r for r in history if _successful(r)]
-        missing = set(plan.required_methods) - {r.tool_name for r in successful}
+        missing = set(plan.required_methods) - {r.tool_name for r in successful if _has_output(r)}
         if missing:
             raise ValueError("Missing successful requested method: " + ", ".join(sorted(missing)))
         if plan.effects and set(plan.effects) - {effect_key(r) for r in successful}:
             raise ValueError("Missing a successful authorized operation on its requested target.")
     if step.deliverables is None or step.deliverable_kind == "exact_enumeration":
         return None
+    # Evidence belongs to the step, not to individual answer strings. This
+    # establishes availability and completeness, never semantic entailment.
+    outputs = {r.tool_name for r in usable if _has_output(r)}
     if not step.deliverables:
-        if not usable:
+        if not outputs:
             raise ValueError("Supporting acquisition requires successful observations.")
         return "Supporting observations acquired."
-    results = context.brain_result.results
-    if len(results) != len(step.deliverables):
-        raise ValueError("Provide one supported result for each requested deliverable.")
-    # Dependent analysis may cite the captured inputs of completed prerequisites.
-    prior = [r for r in history if r.step_id in step.depends_on_step_ids and _successful(r)]
+    answers = context.brain_result.results
+    if len(answers) != len(step.deliverables) or any(not answer.strip() for answer in answers):
+        raise ValueError("Provide one supported answer for each requested deliverable.")
+    dependencies = completed_dependencies(plan, step)
+    prior = [r for r in history if r.step_id in dependencies and _successful(r)]
     if not _complete_pages(prior):
         raise ValueError("A prerequisite has incomplete evidence.")
-    sources = usable + prior
-    answers, cited = [], set()
-    for label, item in zip(step.deliverables, results, strict=True):
-        matches = [r for r in sources if r.result.request_id == item.source]
-        if len(matches) != 1 or not item.answer.strip():
-            raise ValueError("Each deliverable needs an answer and an eligible successful source.")
-        record, = matches
-        data = record.result.data
-        if record.tool_name == "compute_python" and (
-                not isinstance(data, dict) or not isinstance(data.get("stdout"), str) or not data["stdout"].strip()):
-            raise ValueError("The computation produced no output.")
-        if data is None and not record.result.artifacts:
-            raise ValueError("The cited source has no captured evidence.")
-        cited.add(record.tool_name)
-        answers.append(f"{label}: {item.answer.strip()}")
-    required = set(plan.required_methods) if len(plan.steps) == 1 else set()
-    if step.primary_tool in plan.required_methods or any(name == step.primary_tool for name, _ in plan.effects):
-        required.add(step.primary_tool)
-    if required - cited:
-        raise ValueError("Cite the requested operation's output.")
-    return "\n".join(answers)
+    outputs.update(r.tool_name for r in prior if _has_output(r))
+    if not outputs:
+        raise ValueError("No successful captured output supports this step.")
+    if (step.primary_tool in plan.required_methods
+            or any(name == step.primary_tool for name, _ in plan.effects)) and step.primary_tool not in outputs:
+        raise ValueError("Missing output from a requested operation.")
+    return "\n".join(f"{label}: {answer.strip()}"
+                     for label, answer in zip(step.deliverables, answers, strict=True))
 
 
 def immutable(value):

@@ -10,8 +10,8 @@ from pydantic import ValidationError
 
 from conftest import get_tool, parse_result
 from core.brain import BrainService
-from core.brain_batch_policy import batch_call_limit, validate_tool_batch
-from core.brain_provider import LangChainBrainProvider
+from core.tool_batch_policy import batch_call_limit, validate_tool_batch
+from core.brain.provider import LangChainBrainProvider
 from core.error_codes import (FILE_FILE_NOT_FOUND, FILE_PATCH_FAILED, FILE_PATCH_MATCH_COUNT,
                               FILE_PATCH_NOT_TEXT, FILE_PATCH_TARGET_CHANGED)
 from core.graph_constants import MUTATING_TOOLS

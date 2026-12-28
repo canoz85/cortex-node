@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.brain import _build_brain_execution_brief
+from core.brain.prompt import _build_brain_execution_brief
 from core.finalizer import Finalizer
 from core.finalizer_provider import LangChainFinalAnswerRenderer
 from core.planner import PlannerService, PLANNER_SYSTEM_PROMPT

@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-from core.brain import BRAIN_OUTPUT_PROTOCOL
-from core.brain_provider import _canonical_brain_response
+from core.brain.prompt import BRAIN_OUTPUT_PROTOCOL
+from core.brain.provider import _canonical_brain_response
 from core.models import ReadFileRequest
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision
@@ -38,7 +38,7 @@ READ_FILE_BATCH_LIMIT = get_tool_definition("read_file").max_batch_calls
 def test_single_valid_native_action_discards_only_canonical_content(
     content, name, args, kind, monkeypatch, tmp_path, capsys,
 ):
-    import core.brain_provider as provider_module
+    import core.brain.provider as provider_module
 
     log_path = tmp_path / "brain-exchanges.jsonl"
     monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(log_path))
@@ -182,7 +182,7 @@ def test_single_call_with_text_survives_real_ollama_boundary():
 def test_batch_text_is_only_canonicalized_and_batch_executes_without_correction(
     count, monkeypatch, tmp_path, capsys,
 ):
-    import core.brain_provider as provider_module
+    import core.brain.provider as provider_module
 
     log_path = tmp_path / "batch-exchanges.jsonl"
     monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(log_path))
@@ -233,7 +233,7 @@ def test_batch_text_is_only_canonicalized_and_batch_executes_without_correction(
 def test_oversized_batch_text_reaches_bounded_correction_without_truncation(
     monkeypatch, tmp_path, capsys,
 ):
-    import core.brain_provider as provider_module
+    import core.brain.provider as provider_module
 
     log_path = tmp_path / "oversized-exchanges.jsonl"
     monkeypatch.setenv("CORTEX_RAW_LLM_FILE", str(log_path))

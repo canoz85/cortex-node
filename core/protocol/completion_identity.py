@@ -39,6 +39,11 @@ def eligible_records(identity, plan, records):
                           and r.step_id in carried_completed)))
 
 
+def completed_dependencies(plan, step):
+    return {s.step_id for s in plan.steps
+            if s.status == "completed" and s.step_id in step.depends_on_step_ids}
+
+
 def completion_provenance_records(identity, plan, step, records):
     """Records owned by one accepted step, preserving capture/history order.
 

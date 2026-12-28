@@ -15,10 +15,10 @@ from ollama._types import ChatRequest
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.v1 import BaseModel as LegacyBaseModel
 
-import core.brain_normalization as normalization
-import core.brain_provider as provider_module
+import core.brain.normalization as normalization
+import core.brain.provider as provider_module
 from core.brain import BrainService
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.logging.live_status import LiveStatus
 from core.protocol.bridge import build_controller_input
 from core.protocol.controller import CortexController, apply_controller_decision_to_state

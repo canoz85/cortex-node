@@ -11,12 +11,13 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
-from core.brain import BrainMessage, BrainService, _build_execution_messages
-from core.brain_evidence_policy import MAX_CURRENT_ATTEMPT_RECORDS
+from core.brain import BrainService
+from core.brain.contract import BrainMessage, LIFECYCLE_ACTION_SCHEMAS
+from core.brain.evidence import MAX_CURRENT_ATTEMPT_RECORDS
+from core.brain.normalization import normalize_brain_output, normalize_brain_usage
+from core.brain.prompt import SYSTEM_PROMPT_TEMPLATE, _build_execution_messages
+from core.brain.provider import LangChainBrainProvider
 from core.graph_brain import create_brain_node
-from core.brain_normalization import normalize_brain_output, normalize_brain_usage
-from core.brain_provider import LIFECYCLE_ACTION_SCHEMAS, LangChainBrainProvider
-from core.graph_constants import SYSTEM_PROMPT_TEMPLATE
 from core.logging.live_status import LiveStatus
 from core.protocol.controller import CortexController
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision, ExecutionPhase, ExecutionStatus, StepStatus
@@ -279,7 +280,8 @@ def test_kind_alone_selects_lifecycle_regardless_of_message_or_proposed_status()
 def evidence_context(*, count=1, success=True):
     records = tuple(
         ToolExecutionRecord(
-            step_id="s1", tool_name="read_file",
+            execution_id="brain-outcome-test", plan_id="p1", plan_revision=1,
+            step_id="s1", tool_name="read_file", arguments={"path": str(index)},
             result=ToolResult(request_id=f"req{index}", success=success, message="read"),
         )
         for index in range(1, count + 1)
@@ -315,9 +317,10 @@ def test_only_visible_current_step_records_receive_refs():
     payload = evidence_prompt(context)
     assert len(payload["current_attempts"]) == MAX_CURRENT_ATTEMPT_RECORDS
     assert all("evidence_ref" in record for record in payload["current_attempts"])
-    assert [r["request_id"] for r in payload["current_attempts"]] == [
-        r.result.request_id for r in context.tool_execution_history[1:]]
-    assert [record["record_index"] for record in payload["current_attempts"]] == list(range(MAX_CURRENT_ATTEMPT_RECORDS))
+    assert [r["args"] for r in payload["current_attempts"]] == [
+        r.arguments for r in context.tool_execution_history[1:]]
+    assert all(not {"request_id", "record_index", "execution_id", "plan_id", "plan_revision"} & r.keys()
+               for r in payload["current_attempts"])
 
 
 @pytest.mark.parametrize("kind", list(Kind))
@@ -615,8 +618,8 @@ def test_execution_prompt_is_step_scoped_and_has_one_native_contract():
     assert set(brief) == {"step_id", "title", "description", "deliverable_kind"}
     assert brief["deliverable_kind"] == "semantic"
     rendered = "\n".join(m.content for m in messages)
-    assert rendered.count("The active step is the sole execution objective") == 1
-    assert rendered.count("Return exactly one native response") == 1
+    assert rendered.count("Execute only the active step") == 1
+    assert rendered.count("Return one native action") == 1
     assert '"kind":"STEP_COMPLETED"' not in rendered
     assert "semantic result" not in SYSTEM_PROMPT_TEMPLATE
     assert "semantic result" in LIFECYCLE_ACTION_SCHEMAS[0]["function"]["parameters"]["properties"]["message"]["description"]
@@ -630,7 +633,7 @@ def test_failure_projection_has_facts_without_controller_retry_or_schedule_state
     assert set(evidence) == {"current_attempts", "prior_facts", "prior_failures", "source_observations"}
     assert evidence["current_attempts"][0].pop("evidence_ref")
     assert evidence["current_attempts"] == [{"tool": "read_file", "args": {"path": "missing.txt"},
-        "step": "s1", "request_id": "req1", "success": False, "error": {"message": "read"}, "record_index": 0}]
+        "step": "s1", "success": False, "error": {"message": "read"}}]
     assert "matching_failure_count" not in json.dumps(evidence)
     assert "signature" not in json.dumps(evidence)
 
@@ -639,9 +642,8 @@ def test_lifecycle_schemas_carry_arguments_and_policy_carries_action_selection()
     schemas = {s["function"]["name"]: s["function"] for s in LIFECYCLE_ACTION_SCHEMAS}
     assert schemas["brain_step_failed"]["parameters"]["required"] == ["message"]
     assert schemas["brain_replan_requested"]["parameters"]["required"] == ["reason", "constraints"]
-    assert "no reasonable revised plan or tool path" in SYSTEM_PROMPT_TEMPLATE
-    assert "strategy or plan must change" in SYSTEM_PROMPT_TEMPLATE
-    assert "no repeated-failure threshold" in SYSTEM_PROMPT_TEMPLATE
+    assert "no feasible path remains" in SYSTEM_PROMPT_TEMPLATE
+    assert "strategy must change" in SYSTEM_PROMPT_TEMPLATE
 
 
 def test_one_failure_allows_supporting_tool_or_immediate_replan_without_threshold():
@@ -766,7 +768,8 @@ class BlockFrameworks:
         if fullname.startswith(("langgraph", "langchain", "ollama")):
             raise AssertionError("framework import: " + fullname)
 sys.meta_path.insert(0, BlockFrameworks())
-from core.brain import BrainService, BrainMessage
+from core.brain import BrainService
+from core.brain.contract import BrainMessage
 from core.protocol.models import BrainInput, BrainOutcome, ExecutionIdentity, ExecutionCursor, ExecutionContext, ControllerInput
 from core.protocol.enums import BrainOutcomeKind, ExecutionStatus
 from core.protocol.controller import CortexController

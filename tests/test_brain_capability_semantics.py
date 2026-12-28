@@ -7,10 +7,11 @@ from langchain_core.tools import tool
 from langchain_ollama import ChatOllama
 from ollama._types import ChatRequest
 
-from core.brain import BRAIN_OUTPUT_PROTOCOL, BrainMessage
-from core.brain_provider import (
-    INSPECTION_SCHEMA, LIFECYCLE_ACTION_SCHEMAS, SEARCH_SCHEMA, LangChainBrainProvider,
-)
+from core.brain.contract import BrainMessage, LIFECYCLE_ACTION_SCHEMAS
+from core.brain.inspection import INSPECTION_SCHEMA
+from core.brain.prompt import BRAIN_OUTPUT_PROTOCOL
+from core.brain.provider import LangChainBrainProvider
+from core.brain.search import SEARCH_SCHEMA
 from core.protocol.enums import BrainOutcomeKind
 from test_brain_outcomes import brain_input
 from tools import registry

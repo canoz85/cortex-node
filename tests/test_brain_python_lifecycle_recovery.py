@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_provider as module
+import core.brain.provider as module
 from core.protocol.enums import BrainOutcomeKind as Kind
 from test_brain_outcomes import SequenceModel, brain_input, native_action
 

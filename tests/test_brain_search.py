@@ -7,12 +7,12 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_normalization as normalization
-import core.brain_search as search_module
+import core.brain.normalization as normalization
+import core.brain.search as search_module
 from core.brain import BrainService
-from core.brain_inspection import INSPECT_ACTION, MAX_INSPECTION_ROUNDS
-from core.brain_provider import LangChainBrainProvider
-from core.brain_search import (
+from core.brain.inspection import INSPECT_ACTION, MAX_INSPECTION_ROUNDS
+from core.brain.provider import LangChainBrainProvider
+from core.brain.search import (
     EvidenceSearch, SearchLimit, SEARCH_ACTION, MAX_SEARCH_ROUNDS,
     MAX_QUERY_CHARS, MAX_SEARCH_MATCHES, MAX_PREVIEW_CHARS,
 )
@@ -25,7 +25,7 @@ from test_brain_outcomes import native_action
 @pytest.fixture(autouse=True)
 def pressure_evidence_budget(monkeypatch):
     # Exercise the inspection protocol with evidence that exceeds the allowance.
-    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1800)
+    monkeypatch.setattr("core.brain.prompt.PAYLOAD_CHARS", 1800)
 
 def setup_search(data=None):
     ctx = context(data).model_copy(update={"last_tool_result": None})
@@ -309,7 +309,7 @@ def test_search_schema_and_results_cross_native_provider_boundary():
     from copy import deepcopy
     from ollama._types import ChatRequest
     from test_brain_ollama_boundary import boundary
-    from core.brain_search import SEARCH_SCHEMA
+    from core.brain.search import SEARCH_SCHEMA
     provider, _ = boundary([])
     requests = []
 

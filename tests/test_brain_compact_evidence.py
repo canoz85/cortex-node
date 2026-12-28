@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from core.brain_evidence_policy import PAYLOAD_CHARS
-from core.brain_inspection import EvidenceInspection
-from core.brain import _build_execution_messages
-from core.brain_provider import _to_provider_messages
+from core.brain.evidence import PAYLOAD_CHARS
+from core.brain.inspection import EvidenceInspection
+from core.brain.prompt import _build_execution_messages
+from core.brain.provider import _to_provider_messages
 from core.protocol.models import ContentIntegrity, PaginationMetadata, ToolExecutionRecord, ToolResult
 from core.protocol.completion_identity import completion_provenance_records, evidence_identity
 from test_brain_outcomes import brain_input, evidence_prompt
@@ -76,7 +76,8 @@ def test_large_record_compacts_and_inspection_resolves_canonical_path():
     detail = session.inspect({"evidence_ref": item["evidence_ref"], "path": path,
                               "start": len("prefix") + PAYLOAD_CHARS,
                               "end": len("prefix") + PAYLOAD_CHARS + len("FINDING")})
-    assert detail["value"] == "FINDING" and detail["record_identity"]["request_id"] == captured.result.request_id
+    assert detail["value"] == "FINDING"
+    assert session.resolve(detail["evidence_ref"], [])[0] == captured.model_dump(mode="json")
     assert ctx.model_dump_json() == before
 
 
@@ -87,7 +88,8 @@ def test_history_cannot_crowd_out_active_and_complete_payload_is_bounded():
     view = evidence_prompt(ctx)
     assert view["current_attempts"][0]["evidence"] == active.result.data
     assert len(serialized(view)) <= PAYLOAD_CHARS
-    assert len(view["prior_facts"]) + view.get("omitted_record_count", 0) == 36
+    assert not view["prior_facts"] and not view.get("omitted_record_count")
+    assert len(EvidenceInspection(ctx)._records) == 1
     messages = _to_provider_messages(tuple(_build_execution_messages(system_prompt="Execute", brain_input=ctx)))
     EvidenceInspection(ctx).bind_messages(messages)
     encoded = next(m.content.split("\n", 1)[1] for m in messages if m.content.startswith("Execution evidence v1:"))
@@ -130,3 +132,21 @@ def test_empty_failed_and_source_truncated_evidence_remain_distinct():
     assert attempts[5]["integrity"]["is_truncated"]
     assert attempts[6]["error"] == {"code": "failed", "message": "observed",
                                    "details": {"reason": "failed detail"}}
+
+
+def test_only_completed_dependencies_in_scope_reach_display_and_inspection():
+    ctx = brain_input()
+    active = ctx.active_step.model_copy(update={"depends_on_step_ids": ("dep",)})
+    dep = ctx.active_step.model_copy(update={"step_id": "dep", "status": "completed"})
+    other = dep.model_copy(update={"step_id": "other"})
+    plan = ctx.active_plan.model_copy(update={"steps": (other, dep, active)})
+    prior = record({"text": "needed"}, step="dep")
+    hidden = [prior.model_copy(update=scope) for scope in (
+        {"execution_id": "foreign"}, {"plan_id": "foreign"}, {"plan_revision": 2},
+        {"execution_id": None}, {"step_id": "other"},
+    )]
+    ctx = ctx.model_copy(update={"active_plan": plan, "active_step": active,
+                                 "tool_execution_history": (*hidden, prior)})
+    visible, = evidence_prompt(ctx)["prior_facts"]
+    assert visible["evidence"] == prior.result.data
+    assert list(EvidenceInspection(ctx)._records.values()) == [prior.model_dump(mode="json")]

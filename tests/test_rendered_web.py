@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from core import error_codes as codes
-from core.brain_batch_policy import validate_tool_batch
+from core.tool_batch_policy import validate_tool_batch
 from core.models import RenderedWebFetchRequest
 from core.tool_output import _normalize_transport_payload
 from tools import rendered_web_ops as ops

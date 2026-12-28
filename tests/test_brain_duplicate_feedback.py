@@ -5,9 +5,9 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_normalization as normalization
+import core.brain.normalization as normalization
 from core.brain import BrainService
-from core.brain_inspection import INSPECT_ACTION, MAX_INSPECTION_ROUNDS
+from core.brain.inspection import INSPECT_ACTION, MAX_INSPECTION_ROUNDS
 from core.logging.live_status import LiveStatus
 from core.protocol.controller import CortexController
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision

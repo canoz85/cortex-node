@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Callable
 
 from pydantic import ValidationError
-from core.brain_batch_policy import validate_tool_batch
+from core.tool_batch_policy import validate_tool_batch
 from core.tool_call_guard import (
     DUPLICATE_SUCCESSFUL_CALL, DuplicateSuccessfulCall, reject_duplicate_successful_calls,
 )
@@ -19,7 +19,7 @@ from core.tool_call_guard import (
 from core.protocol.enums import BrainOutcomeKind as Kind, StepStatus
 from core.protocol.models import (
     BrainInput, BrainOutcome, BrainUsage, ReplanRequest,
-    StepCompletionEvidence, ToolRequest, SupportedResult,
+    StepCompletionEvidence, ToolRequest,
 )
 
 
@@ -42,25 +42,11 @@ def _text(value, field: str) -> str:
     return value
 
 
-def _parse_call(call) -> tuple[str, dict]:
-    if not isinstance(call, dict):
-        raise InvalidBrainOutput("invalid_tool_call")
-    _only_fields(call, {"id", "type", "name", "args"})
-    name = _text(call.get("name"), "tool_name")
-    arguments = call.get("args")
-    if not isinstance(arguments, dict):
-        raise InvalidBrainOutput("tool_arguments_must_be_object")
-    return name, arguments
-
 def _tool_request(
     name: str,
     arguments: dict,
     brain_input: BrainInput,
-    allowed_tools: set[str],
 ) -> ToolRequest:
-    if name not in allowed_tools:
-        raise InvalidBrainOutput("unknown_tool")
-
     identity = {
         "execution": brain_input.identity.execution_id,
         **({"input_binding_id": brain_input.active_step.input_binding_id}
@@ -82,28 +68,6 @@ def _tool_request(
         arguments=arguments,
     )
 
-def _tool_requested_outcome(
-    *,
-    name: str,
-    arguments: dict,
-    brain_input: BrainInput,
-    allowed_tools: set[str],
-) -> BrainOutcome:
-    if brain_input.direct_response or brain_input.active_step is None:
-        raise InvalidBrainOutput("tool_call_requires_active_step")
-
-    return BrainOutcome(
-        outcome=Kind.TOOL_REQUESTED,
-        step_id=brain_input.active_step.step_id,
-        tool_request=_tool_request(
-            name,
-            arguments,
-            brain_input,
-            allowed_tools,
-        ),
-        message="Brain requested tool execution.",
-    )
-
 
 def _native_outcome(
     calls, brain_input: BrainInput, allowed_tools: set[str],
@@ -114,22 +78,15 @@ def _native_outcome(
     if brain_input.direct_response or brain_input.active_step is None:
         raise InvalidBrainOutput("native_call_requires_active_step")
     if len(calls) > 1:
-        candidates = []
         try:
-            for call in calls:
-                name, arguments = validate_native_call(call, allowed_tools)
-                if call.get("type", "tool_call") != "tool_call":
-                    raise InvalidBrainOutput("invalid_tool_call_type")
-                if "id" in call and (not isinstance(call["id"], str) or not call["id"].strip()):
-                    raise InvalidBrainOutput("invalid_tool_call_id")
-                candidates.append((name, arguments))
+            candidates = [validate_native_call(call, allowed_tools) for call in calls]
             validate_tool_batch(candidates, allowed_tools, argument_schema_for=argument_schema_for)
         except ValueError as exc:
             raise InvalidBrainOutput("exactly_one_tool_call_required") from exc
         reject_duplicate_successful_calls(candidates, brain_input, argument_schema_for=argument_schema_for)
         return BrainOutcome(
             outcome=Kind.TOOL_REQUESTED, step_id=brain_input.active_step.step_id,
-            tool_requests=tuple(_tool_request(name, arguments, brain_input, allowed_tools)
+            tool_requests=tuple(_tool_request(name, arguments, brain_input)
                                 for name, arguments in candidates),
             message="Brain requested independent tool execution.",
         )
@@ -138,19 +95,19 @@ def _native_outcome(
         reject_duplicate_successful_calls(
             [(name, arguments)], brain_input, argument_schema_for=argument_schema_for,
         )
-        return _tool_requested_outcome(
-            name=name,
-            arguments=arguments,
-            brain_input=brain_input,
-            allowed_tools=allowed_tools,
+        return BrainOutcome(
+            outcome=Kind.TOOL_REQUESTED, step_id=brain_input.active_step.step_id,
+            tool_request=_tool_request(name, arguments, brain_input),
+            message="Brain requested tool execution.",
         )
 
     step_id = brain_input.active_step.step_id
     if name == "brain_step_completed":
-        summary = arguments["message"]
+        results = tuple(arguments.get("results", ()))
+        summary = "\n".join(results) if results else arguments["message"]
         return BrainOutcome(
             outcome=Kind.STEP_COMPLETED, step_id=step_id, message=summary,
-            results=tuple(SupportedResult.model_validate(item) for item in arguments.get("results", ())),
+            results=results,
             completion_evidence=StepCompletionEvidence(
                 step_id=step_id, summary=summary,
             ),
@@ -178,14 +135,27 @@ def validate_native_call(
     call, allowed_tools: set[str],
 ) -> tuple[str, dict]:
     """Validate a candidate without creating an outcome or ToolRequest ID."""
-    name, arguments = _parse_call(call)
+    if not isinstance(call, dict):
+        raise InvalidBrainOutput("invalid_tool_call")
+    _only_fields(call, {"id", "type", "name", "args"})
+    if call.get("type", "tool_call") != "tool_call":
+        raise InvalidBrainOutput("invalid_tool_call_type")
+    if "id" in call:
+        _text(call["id"], "tool_call_id")
+    name = _text(call.get("name"), "tool_name")
+    arguments = call.get("args")
+    if not isinstance(arguments, dict):
+        raise InvalidBrainOutput("tool_arguments_must_be_object")
     if name in allowed_tools:
         return name, arguments
     if name == "brain_step_completed":
         _only_fields(arguments, {"message", "results"})
-        if "results" in arguments and not isinstance(arguments["results"], list):
-            raise InvalidBrainOutput("invalid_results")
-        _text(arguments.get("message"), "message")
+        if "results" in arguments:
+            results = arguments["results"]
+            if not isinstance(results, list) or not results or any(not isinstance(a, str) for a in results):
+                raise InvalidBrainOutput("invalid_results")
+        else:
+            _text(arguments.get("message"), "message")
     elif name == "brain_step_failed":
         _only_fields(arguments, {"message"})
         _text(arguments.get("message"), "message")

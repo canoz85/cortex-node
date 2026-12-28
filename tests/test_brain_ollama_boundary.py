@@ -6,8 +6,10 @@ import pytest
 from langchain_ollama import ChatOllama
 from ollama._types import ChatRequest
 
-from core.brain import BrainMessage, BrainService, BRAIN_OUTPUT_PROTOCOL
-from core.brain_provider import LangChainBrainProvider, LIFECYCLE_ACTION_SCHEMAS
+from core.brain import BrainService
+from core.brain.contract import BrainMessage, LIFECYCLE_ACTION_SCHEMAS
+from core.brain.prompt import BRAIN_OUTPUT_PROTOCOL
+from core.brain.provider import LangChainBrainProvider
 from core.protocol.enums import BrainOutcomeKind as Kind
 from tools.git_ops import get_git_tools
 from test_brain_outcomes import brain_input

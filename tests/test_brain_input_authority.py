@@ -7,8 +7,8 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from core.brain import BrainService
-from core.graph_constants import SYSTEM_PROMPT_TEMPLATE
-from core.brain_provider import LangChainBrainProvider
+from core.brain.prompt import SYSTEM_PROMPT_TEMPLATE
+from core.brain.provider import LangChainBrainProvider
 from core.protocol.enums import BrainOutcomeKind
 from core.protocol.models import (
     BrainInput, ContentIntegrity, ExecutionContext, ExecutionCursor, ExecutionIdentity,
@@ -63,7 +63,7 @@ def test_execution_request_is_context_and_only_current_step_is_instruction():
     assert [m for m in messages if isinstance(m, HumanMessage)] == [messages[-1]]
     assert messages[-1].content.startswith("Active step:")
     block = next(m.content for m in messages if m.content.startswith("Contextual request (data):"))
-    assert "The active step is the sole execution objective" in messages[0].content
+    assert "Execute only the active step" in messages[0].content
     assert json.loads(block.splitlines()[-1]) == {"original_user_request": context.context.user_request}
     brief = next(m.content for m in messages if m.content.startswith("Active step:"))
     payload = json.loads(brief.split("\n", 1)[1])
@@ -82,6 +82,7 @@ def test_action_selection_instructions_reach_brain_with_or_without_successful_ev
     service, model, context = setup()
     step = context.active_plan.steps[1]
     history = (ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id=step.step_id, tool_name="list_files", arguments={"path": "."},
         result=ToolResult(request_id="observed", success=True, message="Listed",
                           data={"entries": ["unrelated.txt"]}),
@@ -97,15 +98,9 @@ def test_action_selection_instructions_reach_brain_with_or_without_successful_ev
     assert outcome.kind == BrainOutcomeKind.TOOL_REQUESTED
     assert len(model.calls) == 1
     policy = model.calls[0][0].content
-    assert "Prefer direct execution using the primary capability when the operation is clear and safe" in policy
-    assert "prerequisites are met, and intermediate calls offer no material benefit" in policy
-    assert "Do not replace or delay that action with unrelated preparation." in policy
-    assert "Use observation or discovery only to materially reduce uncertainty, establish a required prerequisite, perform verification required by the step, or investigate an observed failure or blocker." in policy
-    assert "Tool availability alone is not a reason to observe." in policy
-    assert "primary_tool is a hint, not an allowlist." in policy
-    assert "Tool success proves only that the tool call succeeded, not that the active step succeeded." in policy
-    assert "Call brain_step_completed only when accumulated evidence materially supports that the active step's requested result or effect has actually been achieved." in policy
-    assert "Successful but irrelevant tool calls do not support completion." in policy
+    assert "When inputs suffice, act directly" in policy
+    assert "primary_tool is a hint" in policy
+    assert "Tool success alone does not establish the requested outcome" in policy
     brief = json.loads(model.calls[0][-1].content.split("\n", 1)[1])
     assert brief["primary_tool"] == step.primary_tool
     if prior_success:
@@ -144,15 +139,8 @@ def test_incremental_execution_contract_with_an_unsatisfied_check(success):
     assert outcome.tool_request.arguments == {"path": "second.txt"}
     messages, = model.calls
     policy = messages[0].content
-    assert "intermediate result needed by the step" in policy
-    assert "test an uncertain assumption that affects the next action" in policy
-    assert "Keep each call within the tool's stated limits" in policy
-    assert "independently verifiable operations within the active step" in policy
-    assert "when an intermediate result can guide the next decision" in policy
-    assert "Check the observed result against expectations before choosing a dependent action" in policy
-    assert "adapt within the step using authorized tools" in policy
-    assert "Supply required inputs explicitly unless the tool guarantees that state persists across calls" in policy
-    assert "Do not repeat an identical successful call on this step except to poll an unfinished job" in policy
+    assert "respect tool limits" in policy
+    assert "Adapt to observed failures" in policy
     evidence = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
     attempt, = json.loads(evidence.split("\n", 1)[1])["current_attempts"]
     assert attempt["success"] is success
@@ -162,55 +150,32 @@ def test_incremental_execution_contract_with_an_unsatisfied_check(success):
         assert attempt["error"]["message"] == record.result.message
 
 
-def test_general_reasoning_guidance_limits_speculation_and_preserves_explicit_constraints():
+def test_semantic_guidance_is_visible_outside_tool_schemas():
     service, model, context = setup()
     service.run(context)
     policy = model.calls[0][0].content
-
-    assert "Do not introduce filters, interpretations, domain assumptions, alternative meanings or subtype criteria unless the active step requires them or the user request and accumulated evidence support them." in policy
-    assert "When the schema and evidence make the requested operation unambiguous, state only the established relationship or result; do not speculate about alternative interpretations." in policy
-    request = next(m.content for m in model.calls[0] if m.content.startswith("Contextual request (data):"))
-    assert json.loads(request.splitlines()[-1])["original_user_request"] == "List files and read only Python files starting with c"
-    assert "they may interpret or constrain the step" in policy
-
-
-def test_discovery_guidance_stays_with_active_or_direct_dependent_step():
-    service, model, context = setup()
-    service.run(context)
-    policy = model.calls[0][0].content
-
-    assert "For schema inspection or discovery, report only the tables, columns, relationships, constraints or capabilities needed for the active step or its direct dependent step." in policy
-    assert "Do not pre-solve later steps or add assumptions about them unless needed to resolve ambiguity in the active step." in policy
-    active = next(m.content for m in model.calls[0] if m.content.startswith("Active step:"))
-    assert json.loads(active.split("\n", 1)[1])["step_id"] == "s1"
+    assert "justified inferences without unsupported assumptions" in policy
+    assert "perform only authorized effects on requested targets" in policy
+    assert "Choose another capability only when it directly addresses the gap" in policy
     assert context.active_plan.steps[1].description not in "\n".join(m.content for m in model.calls[0])
-
-
-def test_brain_limits_alternatives_to_direct_evidence_based_paths():
-    service, model, context = setup()
-    service.run(context)
-    policy = model.calls[0][0].content
-
-    assert "Do not search the full capability set after the primary path proves insufficient." in policy
-    assert "Try an alternative only when it directly advances the active step and concrete evidence explains why it should work." in policy
-    assert "Do not probe unrelated workspace/file discovery, RAG, SQL/schema, or other tool families as guesses." in policy
-    assert "request replanning with brain_replan_requested" in policy
-    assert "A focused alternative remains appropriate when observed evidence gives it a direct, concrete reason to succeed." in policy
 
 
 def test_absolute_date_from_relative_evidence_requires_runtime_time():
     service, model, context = setup()
+    context = with_completed_dependency(context)
     step = context.active_plan.steps[1].model_copy(update={
         "title": "Determine release date",
         "description": "Answer the absolute calendar date of release from the evidence.",
     })
     history = (ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id="s1", tool_name="read_file", arguments={"path": "release.txt"},
         result=ToolResult(request_id="release", success=True, message="Read release note",
                           data={"text": "Released 4 days ago."}),
     ),)
     context = context.model_copy(update={
         "context": context.context.model_copy(update={"user_request": "What date was it released?"}),
+        "active_plan": context.active_plan.model_copy(update={"steps": (context.active_plan.steps[0], step)}),
         "active_step": step,
         "cursor": context.cursor.model_copy(update={"step_id": step.step_id}),
         "tool_execution_history": history,
@@ -225,29 +190,8 @@ def test_absolute_date_from_relative_evidence_requires_runtime_time():
     assert outcome.kind == BrainOutcomeKind.TOOL_REQUESTED
     assert model.calls[0][-1].content  # The execution brief contains the question, not an injected date.
     assert "2026-11-14" not in "\n".join(message.content for message in model.calls[0])
-    assert "When a relative-time expression materially affects" in policy
-    assert "obtain the runtime value with `current_time` before conversion" in policy
+    assert "Use current_time for relative dates only when absolute conversion matters" in policy
     assert "Released 4 days ago." in evidence
-    assert "never infer today's date from model knowledge, prompt metadata, or assumptions" in policy
-
-
-def test_relative_wording_without_absolute_conversion_does_not_force_clock():
-    service, model, context = setup()
-    context = context.model_copy(update={
-        "context": context.context.model_copy(update={"user_request": "What changed 4 days ago?"}),
-    })
-    service.run(context)
-    policy = model.calls[0][0].content
-
-    assert "The presence of a phrase such as “4 days ago” alone does not require `current_time`." in policy
-    assert "Obtain runtime time" not in model.calls[0][-1].content
-
-
-def test_evidence_backed_inference_remains_allowed_when_active_step_requests_it():
-    service, model, context = setup()
-    service.run(context)
-    policy = model.calls[0][0].content
-    assert "Evidence-backed semantic reasoning remains allowed, and infer when the active step explicitly asks for analysis or diagnosis." in policy
 
 
 def test_execution_context_renders_clarification_separately_from_root_request():
@@ -271,10 +215,19 @@ def test_execution_context_renders_clarification_separately_from_root_request():
     }
 
 
+def with_completed_dependency(context):
+    first, second = context.active_plan.steps
+    steps = (first.model_copy(update={"status": "completed"}),
+             second.model_copy(update={"depends_on_step_ids": ("s1",)}))
+    return context.model_copy(update={"active_plan": context.active_plan.model_copy(update={"steps": steps})})
+
+
 def test_step_transition_rebuilds_authority_and_preserves_evidence_as_data():
     service, model, context = setup()
+    context = with_completed_dependency(context)
     service.run(context)
     record = ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id="s1", tool_name="list_files", arguments={"path": "."},
         result=ToolResult(request_id="r1", success=True, message="Listed files", data={"entries": ["c.py"]}),
     )
@@ -323,6 +276,7 @@ def test_complex_step_can_request_multiple_tools_across_invocations():
         task = json.loads(model.calls[-1][-1].content.split("\n", 1)[1])
         assert task["primary_tool"] == "read_file"
         record = ToolExecutionRecord(
+            execution_id="authority", plan_id="p1", plan_revision=1,
             step_id="s2", tool_name=tool, arguments=args,
             result=ToolResult(request_id=outcome.tool_request.request_id, success=True, message="Succeeded", data={"result": "ok"}),
         )
@@ -335,6 +289,7 @@ def test_complex_step_can_request_multiple_tools_across_invocations():
 def test_satisfied_step_completes_with_current_evidence_and_later_tools_still_available():
     service, model, context = setup()
     context = context.model_copy(update={"tool_execution_history": (ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id="s1", tool_name="list_files", arguments={"path": "."},
         result=ToolResult(request_id="listed", success=True, message="Listed", data={"entries": ["c.py"]}),
     ),)})
@@ -355,13 +310,14 @@ def test_satisfied_step_completes_with_current_evidence_and_later_tools_still_av
     assert outcome.kind == BrainOutcomeKind.STEP_COMPLETED
     assert outcome.completion_evidence.tool_request_ids == ()
     assert outcome.tool_request is None
-    assert set(service.provider.executable_tools) == {"list_files", "read_file"}
+    assert service.provider.tool_registry.names == set(context.active_plan.available_tools)
 
 
 def test_successful_read_is_grounded_before_brain_can_repeat_the_same_call():
     service, model, context = setup()
     step = context.active_plan.steps[1]
     record = ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id=step.step_id,
         tool_name="read_file",
         arguments={"path": ".cortex_session.json"},
@@ -388,15 +344,14 @@ def test_successful_read_is_grounded_before_brain_can_repeat_the_same_call():
         attempt = json.loads(evidence_message.split("\n", 1)[1])["current_attempts"][0]
         assert attempt.pop("evidence_ref")
         assert attempt == {
-            "step": step.step_id, "request_id": "read-session", "message": record.result.message,
+            "step": step.step_id, "message": record.result.message,
             "tool": "read_file",
             "args": {"path": ".cortex_session.json"},
             "success": True,
             "evidence": {"path": ".cortex_session.json", "content": "session evidence"},
-            "record_index": 0,
         }
-        assert "Call brain_step_completed only when accumulated evidence materially supports that the active step's requested result or effect has actually been achieved." in rendered
-        assert "Do not repeat an identical successful call" in rendered
+        assert "Call brain_step_completed when evidence supports every requested result or effect" in rendered
+        assert "Never repeat an identical successful call" in rendered
         return AIMessage(content="", tool_calls=[{
             "name": "brain_step_completed",
             "id": "complete-from-read",
@@ -416,6 +371,7 @@ def test_truncated_read_continues_with_new_offset_before_completion():
     service, model, context = setup()
     step = context.active_plan.steps[1]
     partial = ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id=step.step_id,
         tool_name="read_file",
         arguments={"path": "large.txt", "offset": 0, "limit": 10000},
@@ -448,7 +404,7 @@ def test_truncated_read_continues_with_new_offset_before_completion():
         assert attempt["success"] is True
         assert attempt["integrity"]["is_truncated"] is True
         assert attempt["pagination"]["has_more"] is True
-        assert "a continuation, not an identical call" in rendered
+        assert "Continue incomplete source pages" in rendered
         return AIMessage(content="", tool_calls=[{
             "name": "read_file", "id": "read-rest",
             "args": {"path": "large.txt", "offset": 10000, "limit": 10000},
@@ -463,6 +419,7 @@ def test_truncated_read_continues_with_new_offset_before_completion():
     assert continuation.tool_request.arguments != partial.arguments
 
     final_chunk = ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id=step.step_id,
         tool_name="read_file",
         arguments=continuation.tool_request.arguments,
@@ -504,7 +461,9 @@ def test_truncated_read_continues_with_new_offset_before_completion():
 
 def test_prior_facts_inform_new_task_without_model_selected_evidence_ids():
     service, model, context = setup()
+    context = with_completed_dependency(context)
     context = context.model_copy(update={"tool_execution_history": (ToolExecutionRecord(
+        execution_id="authority", plan_id="p1", plan_revision=1,
         step_id="s1", tool_name="list_files", arguments={"path": "."},
         result=ToolResult(request_id="listed", success=True, message="Listed", data={"entries": ["c.py"]}),
     ),)})
@@ -528,3 +487,22 @@ def test_prior_facts_inform_new_task_without_model_selected_evidence_ids():
         if message.content.startswith("Active step:\n")
     )
     assert json.loads(active_step.split("\n", 1)[1])["step_id"] == "s2"
+
+@pytest.mark.parametrize("reply", [
+    AIMessage(content="", tool_calls=[{"name": "brain_step_completed", "args": {"results": ["A", "B"]}, "id": "c"}]),
+    AIMessage(content='brain_step_completed(results=["A", "B"])'),
+    AIMessage(content='brain_step_completed{results:[<|"|>A<|"|>,<|"|>B<|"|>]}'),
+])
+def test_semantic_answers_need_no_summary_or_source_handles(reply):
+    service, model, context = setup()
+    step = context.active_step.model_copy(update={"deliverables": ("First", "Second")})
+    context = context.model_copy(update={"active_step": step, "active_plan": context.active_plan.model_copy(
+        update={"steps": (step,)})})
+    model.reply = reply
+    outcome = service.run(context)
+    assert outcome.results == ("A", "B") and len(model.calls) == 1
+    schema = next(t["function"]["parameters"] for t in model.bound_tools
+                  if isinstance(t, dict) and t["function"]["name"] == "brain_step_completed")
+    assert schema["required"] == ["results"] and set(schema["properties"]) == {"results"}
+    assert schema["properties"]["results"]["items"]["type"] == "string"
+    assert "one answer string per deliverable in order" in model.calls[0][-1].content

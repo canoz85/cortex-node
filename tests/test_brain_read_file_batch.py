@@ -10,10 +10,10 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from pydantic import ValidationError
 
-from core.brain import _build_step_progress_messages
-from core.brain_evidence_policy import MAX_CURRENT_ATTEMPT_RECORDS
-from core.brain_normalization import normalize_brain_output
-from core.brain_provider import LangChainBrainProvider
+from core.brain.evidence import _build_step_progress_messages
+from core.brain.evidence import MAX_CURRENT_ATTEMPT_RECORDS
+from core.brain.normalization import normalize_brain_output
+from core.brain.provider import LangChainBrainProvider
 from core.graph import _wrap_tool_node_for_protocol_request_id
 from core.graph_brain import create_brain_node
 from core.graph_capture import create_capture_tool_output_node
@@ -293,7 +293,7 @@ def test_maximum_batch_window_order_and_semantic_completion_with_full_provenance
     context = build_brain_input({"execution_state": state})
     payload = json.loads(_build_step_progress_messages(brain_input=context)[0].content.split("\n", 1)[1])
     current = payload["current_attempts"]
-    assert [r["record_index"] for r in current] == list(range(MAX_CURRENT_ATTEMPT_RECORDS))
+    assert len({r["evidence_ref"] for r in current}) == MAX_CURRENT_ATTEMPT_RECORDS
     assert [r["args"]["path"] for r in current[-READ_FILE_BATCH_LIMIT:]] == [
         f"file-{i}.txt" for i in range(READ_FILE_BATCH_LIMIT)]
     assert [r["success"] for r in current[-READ_FILE_BATCH_LIMIT:]] == [
@@ -473,7 +473,6 @@ def test_completion_provenance_filters_foreign_execution_plan_and_revision():
         update={"tool_execution_history": (*foreign, *records)})})
     context = build_brain_input({"execution_state": state})
     payload = json.loads(_build_step_progress_messages(brain_input=context)[0].content.split("\n", 1)[1])
-    assert [r["record_index"] for r in payload["current_attempts"]] == [0, 1]
     assert [r["args"]["path"] for r in payload["current_attempts"]] == ["file-0.txt", "file-1.txt"]
     completion = controller.decide(input_for(state, BrainOutcome(
         outcome=Kind.STEP_COMPLETED, step_id="s1", message="Done",

@@ -232,7 +232,7 @@ def test_memory_exchange_never_logs_derived_facts(tmp_path, monkeypatch, capsys)
 
 def test_followup_brain_without_selected_refs_still_withholds_derived_evidence(tmp_path, monkeypatch):
     from core.brain import BrainService
-    from core.brain_provider import LangChainBrainProvider
+    from core.brain.provider import LangChainBrainProvider
     from core.protocol.bridge import build_brain_input
     from test_shadow_verifier import active_state, record
 

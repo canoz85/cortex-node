@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage
 
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.logging.live_status import LiveStatus
 from core.logging.node_update import NodeUpdate
 from core.logging.renderer import render_node_update

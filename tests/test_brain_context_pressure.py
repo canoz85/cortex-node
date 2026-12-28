@@ -5,9 +5,10 @@ import json
 import pytest
 from langchain_core.messages import AIMessage
 
-from core.brain import BrainService, _build_execution_messages
-from core.brain_inspection import EvidenceInspection, INSPECT_ACTION
-from core.brain_provider import LangChainBrainProvider, _to_provider_messages
+from core.brain import BrainService
+from core.brain.prompt import _build_execution_messages
+from core.brain.inspection import EvidenceInspection, INSPECT_ACTION
+from core.brain.provider import LangChainBrainProvider, _to_provider_messages
 from core.protocol.completion_identity import evidence_identity, fingerprint
 from core.protocol.enums import BrainOutcomeKind as Kind
 from core.protocol.models import ToolExecutionRecord, ToolRequest

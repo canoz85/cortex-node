@@ -12,8 +12,8 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langchain_ollama import ChatOllama
 from ollama._types import ChatRequest
 
-from core.brain_normalization import normalize_brain_output
-from core.brain_provider import LangChainBrainProvider
+from core.brain.normalization import normalize_brain_output
+from core.brain.provider import LangChainBrainProvider
 from core.graph_runner import run_prompt
 from core.models import WebFetchRequest
 from core.protocol.bridge import build_controller_input

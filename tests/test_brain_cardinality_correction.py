@@ -7,8 +7,9 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
-from core.brain import BrainService, _build_execution_messages
-from core.brain_provider import LangChainBrainProvider
+from core.brain import BrainService
+from core.brain.prompt import _build_execution_messages
+from core.brain.provider import LangChainBrainProvider
 from core.protocol.enums import BrainOutcomeKind as Kind
 from test_brain_outcomes import (
     SequenceModel, brain_input, controller_input, evidence_context, native_action,
@@ -48,8 +49,8 @@ def setup_provider(*replies):
 def test_batch_correction_selects_one_action_without_executing_or_recording_candidates(
     monkeypatch, caplog,
 ):
-    import core.brain_normalization as normalization
-    import core.brain_provider as provider_module
+    import core.brain.normalization as normalization
+    import core.brain.provider as provider_module
 
     create_request = Mock(wraps=normalization._tool_request)
     monkeypatch.setattr(normalization, "_tool_request", create_request)

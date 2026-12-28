@@ -8,9 +8,10 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from core.application_session import ApplicationSession
-from core.brain import BrainService, _build_execution_messages
-from core.brain_normalization import _tool_request
-from core.brain_provider import LangChainBrainProvider
+from core.brain import BrainService
+from core.brain.prompt import _build_execution_messages
+from core.brain.normalization import _tool_request
+from core.brain.provider import LangChainBrainProvider
 from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY
 from core.planner import PlannerService, planning_request_context
 from core.planner.normalization import normalize_planner_proposal

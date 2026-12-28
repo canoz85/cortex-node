@@ -11,7 +11,8 @@ from langgraph.graph import StateGraph
 from langgraph.graph.state import END
 from langgraph.prebuilt import ToolNode
 
-from core.graph_constants import MAX_REASONING_STEPS, SYSTEM_PROMPT_TEMPLATE
+from core.brain.prompt import SYSTEM_PROMPT_TEMPLATE
+from core.graph_constants import MAX_REASONING_STEPS
 from core.graph_authorization import require_tool_authorization
 from core.graph_nodes import create_graph_nodes
 from core.graph_routing import route_after_controller

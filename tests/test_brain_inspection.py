@@ -6,11 +6,11 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import AIMessage
 
-import core.brain_inspection as inspection_module
-import core.brain_normalization as normalization
+import core.brain.inspection as inspection_module
+import core.brain.normalization as normalization
 from core.brain import BrainService
-from core.brain_inspection import EvidenceInspection, InspectionLimit, INSPECT_ACTION, record_reference
-from core.brain_provider import LangChainBrainProvider
+from core.brain.inspection import EvidenceInspection, InspectionLimit, INSPECT_ACTION
+from core.brain.provider import LangChainBrainProvider
 from core.protocol.enums import BrainOutcomeKind as Kind
 from core.protocol.models import ContentIntegrity, PaginationMetadata
 from test_brain_compact_evidence import record
@@ -21,7 +21,7 @@ from test_brain_outcomes import brain_input, evidence_prompt, native_action
 @pytest.fixture(autouse=True)
 def pressure_evidence_budget(monkeypatch):
     # Exercise the inspection protocol with evidence that exceeds the allowance.
-    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1800)
+    monkeypatch.setattr("core.brain.prompt.PAYLOAD_CHARS", 1800)
 
 def context(data=None, **changes):
     captured = record(data if data is not None else {"body": "prefix " * 1000 + "HIDDEN FINDING" + " tail" * 1000})
@@ -31,7 +31,7 @@ def context(data=None, **changes):
 
 def request(session, captured, *, path=None, start=7000, end=7014):
     ref = next((ref for ref, value in session._records.items()
-                if record_reference(captured) == inspection_module.fingerprint(value)), "absent")
+                if captured.model_dump(mode="json") == value), "absent")
     return {"evidence_ref": ref,
             "path": ["result", "data", "body"] if path is None else path, "start": start, "end": end}
 
@@ -63,7 +63,7 @@ def test_hidden_middle_detail_reaches_next_model_without_execution_or_new_proven
             assert detail["value"] == "HIDDEN FINDING"
             assert detail["returned_range"] == {"start": 7000, "end": 7014}
             assert detail["has_more_before"] and detail["has_more_after"]
-            assert detail["record_identity"]["request_id"] == ctx.tool_execution_history[0].result.request_id
+            assert detail["evidence_ref"] == "ev1" and "record_identity" not in detail
             return native_action("brain_step_completed", {"message": detail["value"]})
 
     create = Mock(wraps=normalization._tool_request)
@@ -156,7 +156,7 @@ def test_small_values_and_scope_metadata_remain_exact():
     session = EvidenceInspection(ctx)
     detail = session.inspect(request(session, captured, start=None, end=None))
     assert detail["value"] == " small " and not detail["has_more_before"] and not detail["has_more_after"]
-    assert detail["record_identity"]["step_id"] == captured.step_id
+    assert session.resolve(detail["evidence_ref"], [])[0] == captured.model_dump(mode="json")
 
 
 def test_provider_round_limit_is_typed_and_never_dispatches_inspection():
@@ -184,8 +184,8 @@ def test_provider_round_limit_is_typed_and_never_dispatches_inspection():
 
 
 def test_source_observations_are_unchanged_by_binding():
-    from core.brain import _build_execution_messages
-    from core.brain_provider import _to_provider_messages
+    from core.brain.prompt import _build_execution_messages
+    from core.brain.provider import _to_provider_messages
     from test_source_evidence import status
     captured = status()
     ctx = context().model_copy(update={"tool_execution_history": (captured,)})
@@ -202,11 +202,12 @@ def test_context_inspection_cannot_promote_prior_step_into_completion_support():
     ctx = context()
     prior = ctx.tool_execution_history[0].model_copy(update={"step_id": "prior", "plan_revision": 1})
     completed = ctx.active_step.model_copy(update={"step_id": "prior", "status": StepStatus.COMPLETED})
-    ctx = ctx.model_copy(update={"active_plan": ctx.active_plan.model_copy(update={
-        "revision": 2, "steps": (completed, ctx.active_step)}), "tool_execution_history": (prior,)})
+    active = ctx.active_step.model_copy(update={"depends_on_step_ids": ("prior",)})
+    ctx = ctx.model_copy(update={"active_step": active, "active_plan": ctx.active_plan.model_copy(update={
+        "revision": 2, "steps": (completed, active)}), "tool_execution_history": (prior,)})
     session = EvidenceInspection(ctx)
     result = session.inspect(request(session, prior))
-    assert result["ok"] and result["record_identity"]["plan_revision"] == 1
+    assert result["ok"] and session.resolve(result["evidence_ref"], ["plan_revision"])[1] == 1
     assert completion_provenance_records(ctx.identity, ctx.active_plan, ctx.active_step, ctx.tool_execution_history) == ()
 
 
@@ -283,8 +284,8 @@ def test_inspection_survives_real_native_binding_and_counts_usage(tmp_path, monk
 
 
 def bound_view(ctx):
-    from core.brain import _build_execution_messages
-    from core.brain_provider import _to_provider_messages
+    from core.brain.prompt import _build_execution_messages
+    from core.brain.provider import _to_provider_messages
     messages = _to_provider_messages(tuple(_build_execution_messages(system_prompt="Execute", brain_input=ctx)))
     session = EvidenceInspection(ctx)
     session.bind_messages(messages)
@@ -307,8 +308,7 @@ def test_short_references_and_canonical_identity_are_separate(monkeypatch):
     detail = session.inspect(args)
     assert detail["ok"] and detail["value"] == "HIDDEN FINDING"
     record, = ctx.tool_execution_history
-    assert detail["record_identity"]["record_sha256"] == record_reference(record)
-    assert detail["record_identity"]["request_id"] == record.result.request_id
+    assert session.resolve(detail["evidence_ref"], [])[0] == record.model_dump(mode="json")
     assert ctx.model_dump_json() == before
     second, second_view = bound_view(ctx)
     assert second_view["current_attempts"][0]["evidence_ref"] == "ev2"
@@ -316,7 +316,7 @@ def test_short_references_and_canonical_identity_are_separate(monkeypatch):
 
 
 def test_inspectable_collection_paths_and_visible_values(monkeypatch):
-    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", 1400)
+    monkeypatch.setattr("core.brain.prompt.PAYLOAD_CHARS", 1400)
     ctx = context({"rows": list(range(900)), "small": "visible", "nested": {"flag": True}}).model_copy(update={"last_tool_result": None})
     session, view = bound_view(ctx)
     display, = view["current_attempts"]
@@ -331,7 +331,7 @@ def test_inspectable_collection_paths_and_visible_values(monkeypatch):
 
 def test_address_errors_advertise_only_authorized_refs_and_same_record_paths():
     first = record({"text": "a" * 8000})
-    second = record({"rows": list(range(80))}, step="prior")
+    second = record({"rows": list(range(80))})
     hidden = record({"secret": "z" * 8000}).model_copy(update={"execution_id": "foreign"})
     ctx = context().model_copy(update={"tool_execution_history": (first, second, hidden)})
     session, view = bound_view(ctx)
@@ -380,16 +380,15 @@ def test_address_feedback_allows_explicit_correction_within_existing_rounds():
 
 def test_each_short_ref_resolves_its_exact_snapshot_record():
     first = record({"text": "a" * 8000})
-    second = record({"text": "b" * 8000}, step="prior")
+    second = record({"text": "b" * 8000})
     ctx = context().model_copy(update={"tool_execution_history": (first, second)})
     session, view = bound_view(ctx)
     for display, canonical, expected in zip(view["current_attempts"] + view["prior_facts"],
-                                             (first, second), ("aaaa", "bbbb")):
+                                             (first, second), ("aaaa", "bbbb"), strict=True):
         detail = session.inspect({"evidence_ref": display["evidence_ref"],
                                   "path": display["inspectable"][0]["path"], "start": 400, "end": 404})
         assert detail["ok"] and detail["value"] == expected
-        assert detail["record_identity"]["record_sha256"] == record_reference(canonical)
-        assert detail["record_identity"]["request_id"] == canonical.result.request_id
+        assert session.resolve(detail["evidence_ref"], [])[0] == canonical.model_dump(mode="json")
 
 
 def test_whole_slice_cannot_repeat_using_explicit_bounds():
@@ -402,14 +401,14 @@ def test_whole_slice_cannot_repeat_using_explicit_bounds():
 
 @pytest.mark.parametrize("repeat", [False, True])
 def test_visible_search_page_requires_external_continuation_or_failure(tmp_path, monkeypatch, repeat):
-    from core.brain_evidence_policy import PAYLOAD_CHARS
+    from core.brain.evidence import PAYLOAD_CHARS
     from core.protocol.controller import CortexController
     from core.protocol.models import ToolRequest
     from core.tool_output import normalize_tool_output
     from tools.discovery_ops import get_discovery_tools
     from test_brain_outcomes import controller_input
 
-    monkeypatch.setattr("core.brain.PAYLOAD_CHARS", PAYLOAD_CHARS)
+    monkeypatch.setattr("core.brain.prompt.PAYLOAD_CHARS", PAYLOAD_CHARS)
     (tmp_path / "sample.txt").write_text("match\n" * 114, encoding="utf-8")
     _, tool = get_discovery_tools(str(tmp_path))
     call = ToolRequest(request_id="first", tool_name=tool.name, arguments={"query": "match"})

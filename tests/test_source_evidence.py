@@ -1,9 +1,9 @@
 import json
 
-from core.brain import _build_step_progress_messages
+from core.brain.evidence import _build_step_progress_messages
 from core.error_codes import SOURCE_BASELINE_NOT_FOUND, SOURCE_SNAPSHOT_FAILED
 from core.protocol.models import ToolExecutionRecord, ToolResult
-from core.source_evidence import MAX_SOURCES, derive_source_observations
+from core.brain.source_evidence import MAX_SOURCES, derive_source_observations
 from test_brain_outcomes import brain_input
 
 

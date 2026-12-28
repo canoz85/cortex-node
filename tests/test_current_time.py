@@ -10,7 +10,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ValidationError
 
 from conftest import get_tool, parse_result
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.error_codes import INFO_TIME_FORMAT_ERROR, INFO_TIME_REFERENCE_INVALID
 from core.models import CurrentTimeRequest
 from core.planner import PlannerService

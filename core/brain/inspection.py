@@ -10,8 +10,7 @@ import json
 from copy import deepcopy
 from itertools import count
 
-from core.brain_evidence_policy import MAX_CURRENT_ATTEMPT_RECORDS
-from core.protocol.completion_identity import eligible_records, fingerprint
+from core.brain.evidence import displayed_records, step_records
 
 
 INSPECT_ACTION = "brain_inspect_evidence"
@@ -47,47 +46,8 @@ INSPECTION_SCHEMA = {
 }
 
 
-def displayed_records(brain_input):
-    """Share the existing display eligibility/window rules, including legacy context."""
-    history = brain_input.tool_execution_history
-    step_id = brain_input.active_step.step_id if brain_input.active_step else None
-    eligible = ({id(r) for r in eligible_records(brain_input.identity, brain_input.active_plan, history)}
-                if brain_input.active_plan is not None else None)
-    current, prior, failed = [], [], []
-    for record in history:
-        if record.step_id == step_id:
-            if (eligible is not None and record.execution_id is not None and id(record) not in eligible):
-                continue
-            current.append(record)
-        elif record.result.success:
-            prior.append(record)
-        else:
-            failed.append(record)
-    return current[-MAX_CURRENT_ATTEMPT_RECORDS:], prior[-36:], failed[-36:]
-
-
-def record_reference(record):
-    return fingerprint(record.model_dump(mode="json"))
-
-
 # Never reuse an alias during this process, including across expired snapshots.
 _REFERENCE_IDS = count(1)
-
-
-def inspectable_values(display, canonical, path):
-    """Describe hidden captured values using canonical paths, never preview paths."""
-    if display == canonical:
-        return []
-    if isinstance(display, dict) and display.get("display_compacted") is True:
-        if isinstance(canonical, str):
-            return [{"path": path, "type": "string", "captured_chars": len(canonical),
-                     "additional_detail": True}]
-        if isinstance(canonical, (dict, list, tuple)):
-            return [{"path": path, "type": "object" if isinstance(canonical, dict) else "array",
-                     "captured_count": len(canonical), "additional_detail": True}]
-    entries = display.items() if isinstance(display, dict) else enumerate(display)
-    return [entry for key, child in entries
-            for entry in inspectable_values(child, canonical[key], [*path, key])]
 
 
 class InspectionLimit(ValueError):
@@ -97,9 +57,10 @@ class InspectionLimit(ValueError):
 class EvidenceInspection:
     def __init__(self, brain_input):
         # Copies are owned by this dispatch; no reference resolves against live state.
-        records = [r for group in displayed_records(brain_input) for r in group]
+        step = brain_input.active_step
+        groups = displayed_records(step_records(brain_input), step.step_id if step else None)
+        records = [r for group in groups for r in group]
         self._records = {f"ev{next(_REFERENCE_IDS)}": r.model_dump(mode="json") for r in records}
-        self._fingerprints = {ref: fingerprint(record) for ref, record in self._records.items()}
         self._display_refs = dict(zip((f"ev{i + 1}" for i in range(len(records))), self._records))
         self._paths = {ref: [] for ref in self._records}
         self._seen = set()
@@ -205,10 +166,7 @@ class EvidenceInspection:
         self.characters += encoded_size
         self.items += items
         return {
-            "ok": True, "evidence_ref": ref, "record_identity": {
-                **{k: record[k] for k in ("execution_id", "plan_id", "plan_revision", "step_id", "tool_name")},
-                "request_id": record["result"]["request_id"], "record_sha256": self._fingerprints[ref],
-            },
+            "ok": True, "evidence_ref": ref,
             "path": path, "requested_range": {"start": start, "end": end},
             "returned_range": {"start": first, "end": last}, "returned_count": count,
             "captured_count": total, "has_more_before": first > 0, "has_more_after": last < total,

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.graph_constants import MUTATING_TOOLS
 from core.planner import PlannerService
 from core.protocol.controller import CortexController

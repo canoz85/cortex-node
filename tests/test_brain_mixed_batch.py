@@ -7,9 +7,9 @@ import pytest
 from pydantic import BaseModel
 
 import tools.registry as registry_module
-from core.brain_batch_policy import is_oversized_tool_batch, validate_tool_batch
-from core.brain_normalization import normalize_brain_output
-from core.brain_provider import LangChainBrainProvider, _is_permitted_native_batch
+from core.tool_batch_policy import is_oversized_tool_batch, validate_tool_batch
+from core.brain.normalization import normalize_brain_output
+from core.brain.provider import LangChainBrainProvider, _is_permitted_native_batch
 from core.protocol.completion_identity import evidence_identity
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision

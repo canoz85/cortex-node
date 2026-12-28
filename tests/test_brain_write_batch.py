@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 import tools.registry as registry_module
-from core.brain_batch_policy import batch_call_limit, validate_tool_batch
-from core.brain_provider import LangChainBrainProvider
+from core.tool_batch_policy import batch_call_limit, validate_tool_batch
+from core.brain.provider import LangChainBrainProvider
 from core.protocol.controller import CortexController, apply_controller_decision_to_state
 from core.protocol.enums import BrainOutcomeKind as Kind, ControllerDecisionType as Decision
 from core.runtime.tool_result_integration import SerializedToolRuntimePort, integrate_tool_result

@@ -56,7 +56,7 @@ from core.planner.validation import (
 )
 from core.planner.progress import build_planner_progress
 from core.planner.feedback import planner_retry_feedback
-from core.brain_batch_policy import validate_tool_batch, normalized_batch_arguments
+from core.tool_batch_policy import validate_tool_batch, normalized_batch_arguments
 from tools.registry import get_tool_definition
 from core.tool_call_guard import (
     DUPLICATE_SUCCESSFUL_CALL, DuplicateSuccessfulCall, reject_duplicate_successful_calls,

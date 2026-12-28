@@ -3,7 +3,7 @@
 from langchain_core.messages import AIMessage
 
 from core.brain import BrainService
-from core.brain_provider import LangChainBrainProvider
+from core.brain.provider import LangChainBrainProvider
 from core.graph_node_helpers import response_with_usage
 from core.graph_authorization import require_brain_authorization
 from core.protocol.bridge import build_brain_input

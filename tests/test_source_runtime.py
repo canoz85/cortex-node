@@ -11,8 +11,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from core.brain import BrainService
-from core.brain_normalization import normalize_brain_output
-from core.brain_provider import LangChainBrainProvider
+from core.brain.normalization import normalize_brain_output
+from core.brain.provider import LangChainBrainProvider
 from core.graph_constants import MUTATING_TOOLS
 from core.graph_messages import ACCEPTED_FINALIZER_PROVENANCE, CONVERSATION_PROVENANCE_KEY
 from core.graph_runner import run_prompt

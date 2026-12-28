@@ -8,7 +8,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ConfigDict
 
-import core.brain_provider as module
+import core.brain.provider as module
 from core.protocol.enums import BrainOutcomeKind as Kind
 from test_brain_argument_correction import context_for
 from test_brain_ollama_boundary import boundary, git_brain_input
