@@ -76,7 +76,7 @@ Put execution-critical values, inferred mappings, constraints and requested resu
 Specify necessary evidence, a recognizable completion condition, and important scope boundaries.
 Brain chooses tools, algorithms, implementation and verification. Brain can request replanning.
 Leave unknown source requirements open until retrieval. Never invent requirements or prescribe an unrequested algorithm.
-Set primary_tool to each explicitly requested method or mutation on its responsible step. Never substitute another method.
+Set primary_tool to each mutation on its responsible step. Never substitute another method.
 Omit primary_tool for other semantic work. A conditional mutation may make no change when its guard is false.
 Dependencies express prerequisites. Brain receives bounded prior tool evidence. Prior semantic answers may be unavailable.
 
@@ -162,14 +162,12 @@ def planning_request_context(request: PlanningRequest) -> str:
 
 
 def build_messages(
-    planner_input: PlanningRequest, capabilities: tuple[dict, ...], catalog_format: str, methods: set[str],
+    planner_input: PlanningRequest, capabilities: tuple[dict, ...], catalog_format: str,
 ) -> tuple[PlannerMessage, ...]:
     execution_id = planner_input.identity.execution_id
     catalog = (_compact_capability_catalog(capabilities) if catalog_format == "v1"
                else json.dumps(capabilities, ensure_ascii=False, separators=(",", ":")))
     prompt = PLANNER_SYSTEM_PROMPT.format(route=planner_input.planner_route or "undetermined", available_capabilities=catalog)
-    if methods and planner_input.operation == PlanningOperation.CREATE:
-        prompt += "Required primary_tool assignments: " + ", ".join(sorted(methods))
 
     context = planner_input.context
     messages = [PlannerMessage("system", prompt, execution_id, tuple(card["name"] for card in capabilities),

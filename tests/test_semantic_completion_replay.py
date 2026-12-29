@@ -17,8 +17,8 @@ from core.graph_controller import create_controller_node
 from core.planner.normalization import normalize_planner_proposal
 from core.protocol.bridge import build_brain_input
 from core.protocol.controller import CortexController
-from core.protocol.enums import BrainOutcomeKind, ControllerDecisionType
-from core.protocol.models import CoverageRequirement, PlanningCapabilities, ToolResult
+from core.protocol.enums import BrainOutcomeKind, ControllerDecisionType, ReplanTrigger
+from core.protocol.models import BrainResult, CoverageRequirement, PlanningCapabilities, ToolResult
 from core.runtime.tool_result_integration import integrate_tool_result
 from test_completion_service import FakeProvider
 from tools.registry import get_tool_definition
@@ -267,6 +267,22 @@ def test_intermediate_collection_needs_observations_but_no_exact_answer_binding(
     assert state["controller_decision"].completed_step_id == "s2"
 
 
+@pytest.mark.parametrize("stdout", ["", "42"])
+def test_required_method_can_run_without_a_primary_tool_assignment(stdout):
+    controller, state = start(
+        "method", "Use compute_python for the calculation.", ("read_file", "compute_python"),
+        [("Read", "Inspect input", "semantic"), ("Calculate", "Return result", "semantic")],
+    )
+    assert build_brain_input(state).active_plan.required_methods == ("compute_python",)
+    state = observe(controller, state, "read_file", {"path": "sample"}, {"content": "21"})
+    state = action(controller, state, "brain_step_completed", results=["21"])
+    assert state["controller_decision"].completed_step_id == "s1"
+    state = observe(controller, state, "compute_python", {"code": "print(21 * 2)"}, {"stdout": stdout})
+    state = action(controller, state, "brain_step_completed", results=["42"])
+    assert state["controller_decision"].completed_step_id == "s2"
+    assert (controller(state)["controller_decision"].execution_status == "completed") == bool(stdout)
+
+
 def test_method_cannot_be_replaced_by_successful_unrelated_read():
     controller, state = start("method", "Use `compute_python` for the calculation.",
                               ("compute_python", "write_file", "run_python", "read_file"),
@@ -277,7 +293,37 @@ def test_method_cannot_be_replaced_by_successful_unrelated_read():
     state = observe(controller, state, "read_file", {"path": "sample"}, {"content": "42"})
     state = action(controller, state, "brain_step_completed", message="Done",
                    results=["42"])
-    assert state["controller_decision"].completion_evidence is None
+    assert state["controller_decision"].completed_step_id == "s1"
+    assert controller(state)["controller_decision"].requires_replan
+
+
+def test_fetch_only_plan_preserves_retrieval_and_revises_for_missing_computation():
+    url = "https://projecteuler.net/problem=31"
+    controller, state = start(
+        "fetch-only", f"Read {url} using web_fetch. Then solve the problem using compute_python and explain your solution.",
+        ("web_fetch", "compute_python"), [("Fetch", "Retrieve problem description", "semantic")],
+        labels=[["problem description"]],
+    )
+    state = observe(controller, state, "web_fetch", {"url": url}, {"text": "Count ways to make £2."})
+    state = action(controller, state, "brain_step_completed", results=["Count ways to make £2."])
+    assert state["controller_decision"].completed_step_id == "s1"
+    ready = BrainResult(outcome=BrainOutcomeKind.FINAL_ANSWER_READY)
+    state = controller({**state, "brain_result": ready})
+    request = state["controller_decision"].planning_request
+    assert request.trigger == ReplanTrigger.MISSING_REQUIRED_METHOD
+    assert request.interrupted_step is None
+    assert request.completed_step_ids == ("s1",)
+    assert request.reason == "Missing successful requested method: compute_python"
+    proposal = normalize_planner_proposal({
+        "result": "PLAN_PROPOSED", "route": "info", "objective": "Solve and explain", "message": "",
+        "steps": [{"step_id": "s2", "title": "Solve", "description": "Compute and explain",
+                   "deliverable_kind": "semantic", "dependencies": ["s1"], "deliverables": ["solution"]}],
+    }, request)
+    state = controller({**state, "planner_result": proposal})
+    assert state["controller_decision"].next_step_id == "s2"
+    state = observe(controller, state, "compute_python", {"code": "print(count_ways())"}, {"stdout": "73682"})
+    state = action(controller, state, "brain_step_completed", results=["73682 by dynamic programming"])
+    assert controller({**state, "brain_result": ready})["controller_decision"].execution_status == "completed"
 
 
 def test_action_target_checked_before_dispatch():

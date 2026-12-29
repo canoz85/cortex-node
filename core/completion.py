@@ -66,6 +66,11 @@ def _has_output(record):
     return data is not None or bool(record.result.artifacts)
 
 
+def missing_required_methods(context, plan):
+    history = eligible_records(context.identity, plan, context.tool_execution_history)
+    return set(plan.required_methods) - {r.tool_name for r in history if _successful(r) and _has_output(r)}
+
+
 def supported_summary(context, records):
     """Check observable prerequisites and format answers in accepted plan order."""
     plan, step = context.active_plan, context.active_step
@@ -73,12 +78,9 @@ def supported_summary(context, records):
     if step.deliverable_kind == "semantic" and not _complete_pages(usable):
         raise ValueError("Incomplete source evidence. Continue the same target without gaps before concluding.")
     history = eligible_records(context.identity, plan, context.tool_execution_history)
-    if all(s == step or s.status == "completed" for s in plan.steps):
+    if plan.effects and all(s == step or s.status == "completed" for s in plan.steps):
         successful = [r for r in history if _successful(r)]
-        missing = set(plan.required_methods) - {r.tool_name for r in successful if _has_output(r)}
-        if missing:
-            raise ValueError("Missing successful requested method: " + ", ".join(sorted(missing)))
-        if plan.effects and set(plan.effects) - {effect_key(r) for r in successful}:
+        if set(plan.effects) - {effect_key(r) for r in successful}:
             raise ValueError("Missing a successful authorized operation on its requested target.")
     if step.deliverables is None or step.deliverable_kind == "exact_enumeration":
         return None
@@ -99,8 +101,7 @@ def supported_summary(context, records):
     outputs.update(r.tool_name for r in prior if _has_output(r))
     if not outputs:
         raise ValueError("No successful captured output supports this step.")
-    if (step.primary_tool in plan.required_methods
-            or any(name == step.primary_tool for name, _ in plan.effects)) and step.primary_tool not in outputs:
+    if any(name == step.primary_tool for name, _ in plan.effects) and step.primary_tool not in outputs:
         raise ValueError("Missing output from a requested operation.")
     return "\n".join(f"{label}: {answer.strip()}"
                      for label, answer in zip(step.deliverables, answers, strict=True))

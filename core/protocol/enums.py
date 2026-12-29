@@ -75,6 +75,7 @@ class PlanningOperation(StrEnum):
 
 
 class ReplanTrigger(StrEnum):
+    MISSING_REQUIRED_METHOD = "missing_required_method"
     BRAIN_REQUESTED = "brain_requested"
     REPEATED_TOOL_FAILURE = "repeated_tool_failure"
 

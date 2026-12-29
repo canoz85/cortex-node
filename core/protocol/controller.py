@@ -48,7 +48,7 @@ from .models import (
 from .completion_identity import (requirement_scope, evidence_identity, plan_validation_identity,
     eligible_records, completion_provenance_records, accepted_step, binding_for)
 from .historical_inputs import INPUT_ERRORS, HistoricalInputError, active_inputs, check_inputs
-from core.completion import supported_summary
+from core.completion import missing_required_methods, supported_summary
 from core.planner.revision import RevisionRejection, reconcile_revision
 from core.planner.validation import (
     CollectionIntentError, PlanValidationError, first_ready_step, validate_collection_intent,
@@ -163,7 +163,7 @@ class CortexController:
                 return decision
             # A no-step Brain dispatch normally just signals finalization.
             if decision.completed_step_id and complete:
-                terminal = self._complete_execution(controller_input.cursor, "final_answer", accepted_plan=plan)
+                terminal = self._complete_execution(controller_input, "final_answer", accepted_plan=plan)
             else:
                 terminal = self._terminate(controller_input.cursor, "max_steps", accepted_plan=plan)
             return terminal.model_copy(update={
@@ -337,7 +337,7 @@ class CortexController:
 
         next_step = self._find_next_executable_step(controller_input.active_plan)
         if next_step is None:
-            return self._complete_execution(controller_input.cursor, "Plan completed.")
+            return self._complete_execution(controller_input, "Plan completed.")
 
         return self._dispatch_brain(
             cursor=controller_input.cursor,
@@ -372,7 +372,7 @@ class CortexController:
                     if content and content.strip() else None
                 )
                 return self._complete_execution(
-                    controller_input.cursor, "no_plan_required",
+                    controller_input, "no_plan_required",
                     accepted_direct_response=accepted,
                 )
 
@@ -921,7 +921,7 @@ class CortexController:
                     completed_step_id = active_step.step_id
 
                 return self._complete_execution(
-                    controller_input.cursor,
+                    controller_input,
                     "final_answer",
                     accepted_plan=accepted_plan,
                     completed_step_id=completed_step_id,
@@ -1659,13 +1659,26 @@ class CortexController:
 
     def _complete_execution(
         self,
-        cursor: ExecutionCursor,
+        context: ControllerInput,
         reason: str,
         *,
         accepted_plan: ExecutionPlan | None = None,
         accepted_direct_response: AcceptedDirectResponse | None = None,
         completed_step_id: str | None = None,
     ) -> ControllerDecision:
+        cursor = context.cursor
+        plan = accepted_plan or context.active_plan
+        if plan and plan.required_methods:
+            missing = missing_required_methods(context, plan)
+            if missing:
+                reason = "Missing successful requested method: " + ", ".join(sorted(missing))
+                if cursor.controller_iteration == self._max_reasoning_steps:
+                    return self._terminate(cursor, "max_steps", accepted_plan=plan, failure_reason=reason)
+                request = self._build_planning_request(
+                    context, operation=PlanningOperation.REVISE,
+                    trigger=ReplanTrigger.MISSING_REQUIRED_METHOD, reason=reason,
+                )
+                return self._planning_dispatch(context, request, reason)
         completed_cursor = cursor.model_copy(
             update={
                 "phase": ExecutionPhase.COMPLETED,

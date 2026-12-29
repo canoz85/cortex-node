@@ -59,7 +59,7 @@ class PlannerService:
             return planner_failure(planner_input.request_id, PlanningFailureCategory.UNPLANNABLE,
                                    str(exc), route=route)
 
-        messages = build_messages(planner_input, capabilities, self.catalog_format, methods)
+        messages = build_messages(planner_input, capabilities, self.catalog_format)
         try:
             content = self.provider.generate(messages)
         except PlannerInvalidOutputError as exc:

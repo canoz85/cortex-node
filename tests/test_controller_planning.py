@@ -117,7 +117,7 @@ def test_initial_controller_authorizes_create_without_revision_facts():
     assert state["execution_state"].protocol_visible.planning_request is None
 
 
-@pytest.mark.parametrize("trigger", list(ReplanTrigger))
+@pytest.mark.parametrize("trigger", [ReplanTrigger.BRAIN_REQUESTED, ReplanTrigger.REPEATED_TOOL_FAILURE])
 def test_controller_authorizes_revision_with_failure_and_progress_context(trigger):
     ctrl = controller()
     state = active_state(trigger)

@@ -288,8 +288,6 @@ def validate_execution_plan(
     effects = request.base_plan.effects if request.base_plan else tuple(sorted(requested_effects(request.context)))
     if request.base_plan:
         methods.update(request.base_plan.required_methods)
-    if len(plan.steps) > 1 and methods - {s.primary_tool for s in (*completed, *plan.steps)}:
-        raise PlanValidationError("Assign each requested method to its responsible step")
     if not methods <= ceiling:
         raise PlanValidationError("Required method unavailable: " + ", ".join(sorted(methods - ceiling)))
     dependencies = {dep for step in plan.steps for dep in step.depends_on_step_ids}
