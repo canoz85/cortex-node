@@ -14,6 +14,7 @@ BADF, INVAL, MFILE, NOENT, NOTSUP, ROFS = 8, 28, 33, 44, 58, 69
 DIRECTORY, REGULAR = 3, 4
 MAX_HANDLES = 32
 STDOUT_BYTES, STDERR_BYTES = 16384, 4096
+STDIN_BYTES = 1 << 20
 
 
 class OutputLimit(Exception):
@@ -33,7 +34,11 @@ def _vectors(caller, address, count):
 
 
 class GuestIO:
-    def __init__(self, library):
+    def __init__(self, library, stdin=b""):
+        if len(stdin) > STDIN_BYTES:
+            raise ValueError("compute_python input exceeds 1 MiB")
+        self.stdin = stdin
+        self.stdin_offset = 0
         self.library = library
         self.offsets = {}
         self.stdout = bytearray()
@@ -141,18 +146,22 @@ class GuestIO:
         return self.fd_seek(caller, fd, 0, 1, result)
 
     def fd_read(self, caller, fd, vectors, count, result):
-        if fd == 0:
-            return _put(caller, result, bytes(4))
-        if fd not in self.offsets:
+        if fd != 0 and fd not in self.offsets:
             return BADF
-        pos = self.offsets[fd]
+        data, pos = (self.stdin, self.stdin_offset) if fd == 0 else (self.library, self.offsets[fd])
+        size = 0
         for address, length in _vectors(caller, vectors, count):
             if length:
-                chunk = self.library[pos:pos + min(length, 65536)]
-                _put(caller, address, chunk)
-                self.offsets[fd] += len(chunk)
+                chunk = data[pos:pos + min(length, 65536)]
+                size = len(chunk)
+                if size:
+                    _put(caller, address, chunk)
                 break
-        return _put(caller, result, struct.pack("<I", self.offsets[fd] - pos))
+        if fd == 0:
+            self.stdin_offset += size
+        else:
+            self.offsets[fd] += size
+        return _put(caller, result, struct.pack("<I", size))
 
     def fd_write(self, caller, fd, vectors, count, result):
         if fd not in (1, 2):

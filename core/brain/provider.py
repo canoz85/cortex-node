@@ -9,7 +9,7 @@ from typing import Callable
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic.v1 import ValidationError as LegacyValidationError
 
 from core.brain.contract import BrainMessage, LIFECYCLE_ACTION_SCHEMAS, _LIFECYCLE_PARAMETERS
@@ -19,8 +19,10 @@ from core.brain.inspection import (
 from core.brain.normalization import normalize_brain_output, normalize_brain_usage, validate_native_call
 from core.brain.recovery import _recognizable_intended_action, _recover_textual_call
 from core.brain.search import MAX_SEARCH_ROUNDS, SEARCH_ACTION, SEARCH_SCHEMA, EvidenceSearch, SearchLimit
+from core.compute_inputs import bind_compute_inputs
 from core.debug import log_llm_exchange
 from core.logging.live_status import add_response_usage, begin_provider_invocation, set_brain_step_context
+from core.models import ComputeEvidenceInput, ComputePythonRequest
 from core.protocol.enums import BrainOutcomeKind
 from core.protocol.historical_inputs import INPUT_ERRORS
 from core.protocol.models import BrainInput, BrainOutcome
@@ -37,6 +39,45 @@ _MAX_ARGUMENT_ISSUES = 8
 _MAX_ARGUMENT_FEEDBACK_CHARS = 4000
 _MAX_NATIVE_CORRECTIONS = 2
 _MIN_FOLLOWUP_TOKENS = 1024
+
+
+class _NamedComputeInput(ComputeEvidenceInput):
+    name: str = Field(min_length=1, description="Unique key in the stdin JSON object.")
+
+
+class _NativeComputeRequest(BaseModel):
+    """Ollama retains array items but drops top-level unions and mapping schemas."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    code: str
+    inputs: list[_NamedComputeInput] = Field(
+        default_factory=list, max_length=32,
+        description="Optional array of named evidence bindings. Read values by name from json.load(sys.stdin).",
+    )
+
+    @field_validator("inputs", mode="before")
+    @classmethod
+    def empty_inputs(cls, value):
+        return [] if value is None or value == {} else value
+
+
+_COMPUTE_INPUT_HINT = (
+    'Use unique names and replace the reference and path with the displayed values. Example inputs '
+    '[{"name":"source","evidence_ref":"ev1","path":["result","data","content"]}]. '
+    'Omit inputs for code alone.'
+)
+
+
+def _bind_native_compute(args, inspection):
+    """Translate validated array items before duplicate checks and request hashing."""
+    inputs = {}
+    for item in args["inputs"] or ():
+        if item["name"] in inputs:
+            raise ValueError("Duplicate input name")
+        inputs[item["name"]] = {"evidence_ref": item["evidence_ref"], "path": item["path"]}
+    if not inputs:
+        return {"code": args["code"]}
+    return bind_compute_inputs({"code": args["code"], "inputs": inputs}, inspection)
 
 
 def _followup_exhausted(raw, additions, context_window: int | None, *, historical=False) -> bool:
@@ -78,6 +119,8 @@ def _native_argument_feedback(raw, authorized_tools, *, argument_schema_for):
         if call["name"] not in authorized_tools:
             continue
         schema = argument_schema_for(call["name"])
+        if schema is ComputePythonRequest:
+            schema = _NativeComputeRequest
         if schema is None or isinstance(schema, dict):
             continue  # No new validator or fallback for unavailable executable schemas.
         validate = getattr(schema, "model_validate", None)
@@ -96,6 +139,8 @@ def _native_argument_feedback(raw, authorized_tools, *, argument_schema_for):
                        "msg": "Arguments must match the executable schema."}]
         else:
             continue
+        if schema is _NativeComputeRequest and any(e.get("loc", ())[:1] == ("inputs",) for e in errors):
+            feedback["inputs_hint"] = _COMPUTE_INPUT_HINT
         for error in errors:
             issue = {
                 "tool": call["name"][:96], "call_index": index,
@@ -229,9 +274,21 @@ def _ensure_native_call(
             raw, authorized_tools, argument_schema_for=argument_schema_for,
         )
         duplicate_feedback = None
-        if (calls and argument_feedback is None and not disallowed_batch
-                and not getattr(raw, "content", None) and not getattr(raw, "invalid_tool_calls", None)
-                and (valid_batch or _are_valid_native_calls(calls, authorized_tools, validate_arguments=False))):
+        native_response = raw
+        candidate = (calls and argument_feedback is None and not disallowed_batch
+                     and not getattr(raw, "content", None) and not getattr(raw, "invalid_tool_calls", None)
+                     and (valid_batch or _are_valid_native_calls(calls, authorized_tools, validate_arguments=False)))
+        if (candidate and len(calls) == 1 and calls[0]["name"] == "compute_python"
+                and "inputs" in calls[0]["args"] and argument_schema_for("compute_python") is ComputePythonRequest):
+            try:
+                bound = _bind_native_compute(calls[0]["args"], inspection)
+            except ValueError as exc:
+                argument_feedback = {"code": "invalid_compute_inputs", "reason": str(exc)[:160],
+                                     "inputs_hint": _COMPUTE_INPUT_HINT}
+            else:
+                raw = copy(raw)
+                calls = raw.tool_calls = [{**calls[0], "args": bound}]
+        if candidate and argument_feedback is None:
             try:
                 reject_duplicate_successful_calls(
                     [(call["name"], call["args"]) for call in calls if call["name"] in authorized_tools],
@@ -281,7 +338,7 @@ def _ensure_native_call(
             rejected_response = [raw] if isinstance(raw, AIMessage) else []
         elif duplicate_feedback is not None:
             instruction = duplicate_feedback + " Return a currently bound native action with empty content."
-            rejected_response = [raw] if isinstance(raw, AIMessage) else []
+            rejected_response = [native_response] if isinstance(native_response, AIMessage) else []
         elif disallowed_batch and is_oversized_tool_batch(
             [(call["name"], call["args"]) for call in calls], authorized_tools,
             argument_schema_for=argument_schema_for,
@@ -456,7 +513,7 @@ def _resolve_authorized_tools(
 
 
 def _native_tool(tool):
-    """Replace only the binding description. Validation and dispatch use the original tool."""
+    """Adapt the model-facing copy while keeping the executable registry intact."""
     definition = get_tool_definition(tool.name)
     if not isinstance(tool, BaseTool) or definition is None or definition.planning is None:
         return tool
@@ -473,7 +530,10 @@ def _native_tool(tool):
     ):
         if text:
             lines.append(f"{label}: {text}")
-    return tool.model_copy(update={"description": "\n".join(lines)})
+    updates = {"description": "\n".join(lines)}
+    if tool.args_schema is ComputePythonRequest:
+        updates["args_schema"] = _NativeComputeRequest
+    return tool.model_copy(update=updates)
 
 
 def _to_provider_messages(
@@ -571,7 +631,7 @@ class LangChainBrainProvider:
             canonical, attempt, correction_reason = _ensure_native_call(
                 llm=llm, bind_tools=self.brain_llm.bind_tools, schemas=schemas,
                 provider_messages=provider_messages,
-                authorized_tools=authorized_by_name,
+                authorized_tools={tool.name: tool for tool in native_tools},
                 argument_schema_for=argument_schema_for,
                 brain_input=brain_input,
                 show_raw_llm=self.show_raw_llm,

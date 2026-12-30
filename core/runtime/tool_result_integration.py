@@ -31,7 +31,19 @@ class SerializedToolRuntimePort:
         self._observe = observe
         self._require_structured = require_structured
 
+    def execute_bound_compute(self, request, execution_state, decision, stdin):
+        from tools.compute_ops import compute_python, run_compute
+
+        if self._tools_by_name.get(request.tool_name) is not compute_python:
+            raise RuntimeError("Bound inputs require the registered WASI compute_python tool")
+        scope = self._observe(request) if self._observe is not None else nullcontext()
+        with scope:
+            output = run_compute(request.arguments["code"], stdin)
+        return normalize_tool_output(raw_content=output, request=request)
+
     def execute(self, request: ToolRequest) -> ToolResult:
+        if request.tool_name == "compute_python" and request.arguments.get("inputs") is not None:
+            raise RuntimeError("Evidence inputs require authorized compute_python dispatch")
         tool = self._tools_by_name.get(request.tool_name)
         if tool is None:
             raise RuntimeError(f"Tool is not available: {request.tool_name}.")

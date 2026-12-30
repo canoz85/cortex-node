@@ -10,7 +10,7 @@ from time import monotonic
 from langchain_core.tools import tool
 
 from core import error_codes as codes
-from core.models import ToolOutputEnvelope
+from core.models import ComputePythonRequest, ToolOutputEnvelope
 from tools.compute_wasi import GuestIO, OutputLimit
 
 RUNTIME = Path(sys.prefix) / "share" / "cpython-wasi-3.15.2"
@@ -73,9 +73,15 @@ def _execute(wasm, engine, module, guest, code):
             timer.join()
 
 
-@tool
-def compute_python(code: str) -> str:
+@tool(args_schema=ComputePythonRequest)
+def compute_python(code: str, inputs=None) -> str:
     """Compute from supplied data with isolated Python. Print the requested result."""
+    if inputs is not None:
+        raise ValueError("Evidence inputs require authorized compute_python dispatch")
+    return run_compute(code)
+
+
+def run_compute(code: str, stdin: bytes = b"") -> str:
     start = monotonic()
     if (len(code) > CODE_BYTES or not code.strip() or "\x00" in code
             or any(0xD800 <= ord(char) <= 0xDFFF for char in code)
@@ -96,7 +102,7 @@ def compute_python(code: str) -> str:
                 success=False, error_code=codes.EXEC_RUNTIME_ERROR,
                 message="Verified compute_python runtime unavailable. Check the optional installation.",
             ).to_tool_output()
-        guest = GuestIO(library)
+        guest = GuestIO(library, stdin)
         exit_code = None
         try:
             exit_code = _execute(wasm, engine, module, guest, code)

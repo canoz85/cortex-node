@@ -7,7 +7,7 @@ from typing import Iterable, Literal
 from pydantic import BaseModel, Field
 
 from core.models import (
-    ApplyPatchRequest, CurrentTimeRequest, ListFilesRequest, NexFolioMEventsRequest,
+    ApplyPatchRequest, ComputePythonRequest, CurrentTimeRequest, ListFilesRequest, NexFolioMEventsRequest,
     ReadFileRequest, SourceListRequest, SourceUrlRequest, WebFetchRequest, RenderedWebFetchRequest,
 )
 from tools.sql_ops import SqlQueryRequest
@@ -166,7 +166,7 @@ TOOL_DEFINITIONS = (
             ("content",), ("Knowledge folder only; not live workspace evidence",),
             use_when="Read a known knowledge-relative text document directly.",
             avoid_when="The target belongs to the workspace or still requires topic-based discovery.")),
-    ToolDefinition("compute_python", "general", mutating=False, enabled_by_default=False,
+    ToolDefinition("compute_python", "general", mutating=False, enabled_by_default=False, args_schema=ComputePythonRequest,
     planning=CapabilitySemantics(
         "Compute exact results from supplied data in isolated read-only WASI Python",
         ("code: inline Python source, print the result",),
@@ -175,6 +175,9 @@ TOOL_DEFINITIONS = (
          "16 KiB source and stdout, 4 KiB stderr, 64 MiB memory, 2 seconds"),
         use_when=(
             "Perform verified calculations, test hypotheses and validate algorithms. "
+            "For captured data, bind inputs by name using the displayed evidence_ref and a path such as "
+            "['result','data','content'] instead of copying data into code. Read with json.load(sys.stdin). "
+            "Only complete successful captures, up to 32 inputs and 1 MiB total JSON. "
             "Use deterministic operation counts or analytical reasoning for complexity analysis."
         ),
         avoid_when=(

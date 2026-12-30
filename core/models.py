@@ -375,6 +375,23 @@ class ListFilesResult(ToolSerializableModel):
     is_file: bool = False
 
 
+class ComputeEvidenceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    evidence_ref: str = Field(min_length=1, description="Currently displayed evidence_ref.")
+    path: list[str | int] = Field(min_length=2, max_length=32, description="Canonical path under result.data.")
+
+
+class ComputePythonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    code: str
+    inputs: dict[str, ComputeEvidenceInput] | None = Field(
+        default=None, min_length=1, max_length=32,
+        description="Named complete evidence values delivered as one JSON object via json.load(sys.stdin).",
+    )
+
+
 class ReadFileRequest(BaseModel):
     """Validated arguments for the read_file tool."""
 

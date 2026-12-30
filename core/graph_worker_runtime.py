@@ -66,7 +66,17 @@ class GraphWorkerRuntimePorts:
     def execute(self, _value):
         raise WorkerDispatchError("Tool runtime requires driver authorization")
 
+    def execute_bound_compute(self, value, execution_state, decision, stdin):
+        execute = getattr(self._tool_runtime, "execute_bound_compute", None)
+        if not callable(execute):
+            raise WorkerDispatchError("Graph transport does not support bound compute inputs")
+        result = execute(value, execution_state, decision, stdin)
+        self._update = {"execution_state": integrate_tool_result(execution_state, decision, result)}
+        return result
+
     def execute_authorized(self, value, execution_state, decision):
+        if value.tool_name == "compute_python" and value.arguments.get("inputs") is not None:
+            raise WorkerDispatchError("Evidence inputs require bound compute dispatch")
         if self._tool_runtime is None:
             state = batch_member_transport(self._authorized_state(execution_state, decision))
             tool_update = _invoke(self._tool, state)

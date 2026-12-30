@@ -69,12 +69,12 @@ class EvidenceInspection:
 
     def bind_messages(self, messages):
         """Bind short display aliases to this provider cycle only."""
+        visible_refs = set()
         for index, message in enumerate(messages):
             if message.type != "system" or not message.content.startswith("Execution evidence v1:"):
                 continue
             heading, encoded = message.content.split("\n", 1)
             payload = json.loads(encoded)
-            visible_refs = set()
             for group in ("current_attempts", "prior_facts", "prior_failures"):
                 for item in payload[group]:
                     ref = item.get("evidence_ref")
@@ -86,8 +86,8 @@ class EvidenceInspection:
                         if (item.get("pagination", {}).get("has_more") and "evidence" in item
                                 and item["evidence"] == self._records[bound]["result"]["data"]):
                             self._visible_pages.add(bound)
-            self._records = {ref: record for ref, record in self._records.items() if ref in visible_refs}
             messages[index] = message.model_copy(update={"content": heading + "\n" + json.dumps(payload, ensure_ascii=True, separators=(",", ":"))})
+        self._records = {ref: record for ref, record in self._records.items() if ref in visible_refs}
 
     def inspect(self, arguments):
         if self.rounds >= MAX_INSPECTION_ROUNDS:
@@ -114,9 +114,13 @@ class EvidenceInspection:
         """Resolve only against the dispatch-owned canonical snapshot."""
         if not isinstance(ref, str) or ref not in self._records:
             raise ValueError("unknown_or_stale_evidence_ref")
+        record = self._records[ref]
+        return record, self.resolve_path(record, path)
+
+    @staticmethod
+    def resolve_path(record, path):
         if not isinstance(path, list) or len(path) > 32:
             raise ValueError("invalid_evidence_path")
-        record = self._records[ref]
         value = record
         for part in path:
             if isinstance(value, dict) and isinstance(part, str) and part in value:
@@ -125,7 +129,7 @@ class EvidenceInspection:
                 value = value[part]
             else:
                 raise ValueError("invalid_evidence_path")
-        return record, value
+        return value
 
     def searchable_paths(self, ref):
         """Advertise string paths only from this record's displayed hidden values."""

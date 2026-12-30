@@ -231,6 +231,7 @@ class ExecutionDriver:
                 # success. Use durable state, not the older authorization input.
                 dispatch_context = controller_input.model_copy(update={
                     "identity": execution_state.protocol_visible.identity,
+                    "cursor": protocol.cursor,
                     "active_plan": plan,
                     "active_step": execution_state.protocol_visible.active_step,
                     "tool_execution_history": execution_state.working.tool_execution_history,
@@ -248,14 +249,24 @@ class ExecutionDriver:
                         step_id=active_step.step_id if active_step is not None else None,
                     )
                     status.update_tool_request(request)
-                execute_authorized = getattr(
-                    selected_tool_runtime, "execute_authorized", None
-                )
-                result = (
-                    execute_authorized(request, execution_state, decision)
-                    if callable(execute_authorized)
-                    else selected_tool_runtime.execute(request)
-                )
+                if request.tool_name == "compute_python" and request.arguments.get("inputs") is not None:
+                    from core.compute_inputs import compute_stdin
+
+                    execute_bound = getattr(selected_tool_runtime, "execute_bound_compute", None)
+                    if not callable(execute_bound):
+                        raise WorkerDispatchError("Tool transport does not support bound compute inputs")
+                    try:
+                        stdin = compute_stdin(request.arguments, dispatch_context)
+                    except ValueError as exc:
+                        raise WorkerDispatchError("Invalid or stale compute evidence binding") from exc
+                    result = execute_bound(request, execution_state, decision, stdin)
+                else:
+                    execute_authorized = getattr(selected_tool_runtime, "execute_authorized", None)
+                    result = (
+                        execute_authorized(request, execution_state, decision)
+                        if callable(execute_authorized)
+                        else selected_tool_runtime.execute(request)
+                    )
                 if not isinstance(result, ToolResult):
                     raise WorkerDispatchError("Tool runtime returned an invalid result type")
                 if result.request_id != request.request_id:
