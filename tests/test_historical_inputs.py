@@ -496,7 +496,11 @@ def test_real_graph_runs_selected_sources_with_fresh_evidence_only(tmp_path, mon
         def with_structured_output(self, schema, *, method, include_raw):
             def plan(messages):
                 rows = json.loads(messages[-2].content.split("\n", 1)[1])["context"]["recent_history"]
-                payload = proposal([row["ref"] for row in rows[-2:]])
+                payload = {"result": "PLAN_PROPOSED", "steps": [{
+                    "description": "Test H4 on the observations.",
+                    "deliverables": ["Hypothesis evaluation"],
+                    "input_refs": [row["ref"] for row in rows[-2:]],
+                }]}
                 return {"parsed": schema.model_validate(payload), "raw": AIMessage(content=json.dumps(payload)),
                         "parsing_error": None}
             return SimpleNamespace(invoke=plan)
@@ -505,7 +509,7 @@ def test_real_graph_runs_selected_sources_with_fresh_evidence_only(tmp_path, mon
             if not any(m.content.startswith("Active step:") for m in messages):
                 return AIMessage(content="Compared.")
             prompts.append(messages)
-            name, args = (("brain_step_completed", {"message": "Compared new result."})
+            name, args = (("brain_step_completed", {"results": ["Compared new result."]})
                           if calls else ("compute_python", {"code": "print(42)"}))
             return AIMessage(content="", tool_calls=[{"id": name, "name": name, "args": args}])
 

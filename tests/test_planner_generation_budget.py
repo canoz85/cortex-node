@@ -18,12 +18,10 @@ from test_controller_planning import authorize, controller, result_input
 
 
 PROPOSAL = {
-    "result": "PLAN_PROPOSED", "objective": "Discover and inspect files", "message": "",
+    "result": "PLAN_PROPOSED",
     "steps": [
-        {"step_id": "discover", "title": "Discover files", "description": "Report discovered file paths",
-         "deliverable_kind": "semantic", "primary_tool": "list_files", "dependencies": []},
-        {"step_id": "inspect", "title": "Inspect files", "description": "Read files and summarize their purpose",
-         "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": ["discover"]},
+        {"description": "Discover file paths", "deliverables": []},
+        {"description": "Read files and summarize their purpose", "deliverables": ["Summary"], "dependencies": ["s1"]},
     ],
 }
 
@@ -111,7 +109,7 @@ def test_length_then_second_attempt_uses_only_controller_budget_and_logs_attempt
     if second_succeeds:
         assert second.outcome == PlannerOutcome.EXECUTION_PLAN
         assert accepted.decision_type == Decision.DISPATCH_BRAIN
-        assert accepted.next_step_id == "discover"
+        assert accepted.next_step_id == "s1"
     else:
         assert second.failure_category == PlanningFailureCategory.INVALID_OUTPUT
         assert accepted.decision_type == Decision.TERMINATE

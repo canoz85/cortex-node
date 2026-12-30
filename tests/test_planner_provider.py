@@ -10,13 +10,9 @@ from types import SimpleNamespace
 
 PROPOSAL = {
     "result": "PLAN_PROPOSED",
-    "objective": "Inspect",
     "steps": [{
-        "step_id": "inspect",
-        "title": "Inspect",
+        "deliverables": ["Inspection"],
         "description": "Inspect workspace",
-        "deliverable_kind": "semantic", "primary_tool": "list_files",
-        "dependencies": [],
     }],
 }
 
@@ -83,7 +79,7 @@ def test_planner_provider_writes_one_plan_exchange(monkeypatch, tmp_path, capsys
         PlannerMessage("human", "inspect", "exec-1"),
     ))
 
-    assert result.objective == "Inspect"
+    assert result.steps[0].deliverables == ("Inspection",)
     record = json.loads(path.read_text(encoding="utf-8"))
     assert record["execution_id"] == "exec-1"
     assert (record["worker"], record["operation"]) == ("planner", "plan")

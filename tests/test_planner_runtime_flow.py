@@ -73,26 +73,21 @@ def test_one_semantic_step_can_use_additional_authorized_evidence_without_replan
                     return AIMessage(content="", tool_calls=[{"name": "list_files",
                         "args": {"path": "."}, "id": "list"}])
                 if len(tool_calls) == 2:
-                    view = next(m.content for m in messages if m.content.startswith("Execution evidence v1:"))
-                    row = json.loads(view.split("\n", 1)[1])["current_attempts"][-1]
                     return AIMessage(content="", tool_calls=[{"name": "brain_step_completed",
-                        "args": {"message": "Read a.txt: hello", "results": [{
-                            "source": row["request_id"],
-                            "answer": "Read a.txt: hello"}]}, "id": "completed"}])
+                        "args": {"results": ["Read a.txt: hello"]}, "id": "completed"}])
                 return AIMessage(content="", tool_calls=[{"name": "read_file",
                     "args": {"path": "a.txt"}, "id": "read"}])
             return AIMessage(content="The file says hello.")
 
-    model = Model([{"result": "PLAN_PROPOSED", "objective": "Explain the workspace note", "steps": [{
-        "step_id": "read", "title": "Explain the workspace note", "description": "Find the note and explain its content",
-        "deliverable_kind": "semantic", "primary_tool": "read_file", "dependencies": [],
+    model = Model([{"result": "PLAN_PROPOSED", "steps": [{
+        "description": "Find the note and explain its content", "deliverables": ["Workspace note"],
     }]}], route="info")
     app = production_app(model, [list_files, read_file])
     history, _ = run_prompt(app, "Explain the workspace note", run_id="runtime-executable")
     protocol = app.get_state({"configurable": {"thread_id": "runtime-executable"}}).values["execution_state"].protocol_visible
     assert protocol.status == ExecutionStatus.COMPLETED
-    assert protocol.completed_step_ids == ("read",)
-    assert protocol.active_plan.steps[0].primary_tool == "read_file"
+    assert protocol.completed_step_ids == ("s1",)
+    assert protocol.active_plan.steps[0].primary_tool is None
     assert len(protocol.completion_provenance[0].tool_request_ids) == 2
     assert tool_calls == [".", "a.txt"]
     assert [m.content for m in history] == ["Explain the workspace note", "The file says hello."]

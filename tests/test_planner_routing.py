@@ -99,7 +99,7 @@ def test_action_route_alone_never_grants_write(request_text):
     assert "write_file" not in provider.messages[0][0].available_tools
     if "compute_python" in request_text:
         assert "Required primary_tool assignments" not in provider.messages[0][0].content
-        assert "Use info for read-only work including verified computation" in provider.messages[0][0].content
+        assert "Route defaults to info, including verified computation" in provider.messages[0][0].content
 
 
 def test_unavailable_explicit_method_reports_limitation_without_model_or_substitution():

@@ -22,12 +22,12 @@ from test_controller_planning import authorize, controller, initial_input, resul
 from test_planner_service import FakeProvider, planner_input
 
 
-def proposal(count=1, tool="read_file"):
-    return {"result": "PLAN_PROPOSED", "objective": "Inspect files", "steps": [
-        {"step_id": f"s{i}", "title": "Inspect files", "deliverables": [f"Finding {i}"], "description": "Inspect files and summarize",
-         "deliverable_kind": "semantic", "primary_tool": tool, "dependencies": []}
+def proposal(count=1, tool=None):
+    return {"result": "PLAN_PROPOSED", "steps": [
+        {"deliverables": [f"Finding {i}"], "description": "Inspect files and summarize",
+         **({"primary_tool": tool} if tool else {})}
         for i in range(count)
-    ], "message": ""}
+    ]}
 
 
 def ollama_provider(*replies):
@@ -71,8 +71,8 @@ def test_normalization_keeps_four_step_limit(count, expected):
 @pytest.mark.parametrize("tool", ["read_file", "none", "write_file"])
 def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(tool):
     provider, requests = ollama_provider(proposal(tool=tool))
-    messages = (PlannerMessage("system", "Plan", "exec", ("read_file", "list_files")),)
-    if tool == "read_file":
+    messages = (PlannerMessage("system", "Plan", "exec", ("read_file", "list_files", "write_file", "apply_patch")),)
+    if tool == "write_file":
         assert provider.generate(messages).steps[0].primary_tool == tool
     else:
         with pytest.raises(PlannerInvalidOutputError, match="currently authorized tools"):
@@ -84,7 +84,7 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
     assert step["properties"]["deliverables"]["type"] == "array"
     assert "primary_tool" not in step["required"]
     assert step["properties"]["primary_tool"]["anyOf"] == [
-        {"type": "string", "enum": ["list_files", "read_file"]}, {"type": "null"},
+        {"type": "string", "enum": ["apply_patch", "write_file"]}, {"type": "null"},
     ]
     assert schema["properties"]["steps"]["maxItems"] == MAX_PROPOSED_STEPS
     assert schema["additionalProperties"] is False
@@ -94,9 +94,9 @@ def test_real_ollama_provider_preserves_authorized_enum_and_validates_output(too
 def test_provider_requires_an_explicit_exact_producer_even_when_available(omit):
     payload = proposal(tool=None)
     step = payload["steps"][0]
-    step.update(title="List files", description="List all root files", deliverable_kind="exact_enumeration")
-    if omit:
-        del step["primary_tool"]
+    step.update(description="List all root files", deliverable_kind="exact_enumeration")
+    if not omit:
+        step["primary_tool"] = None
     provider, _ = ollama_provider(payload)
     result = PlannerService(provider=provider).run(planner_input(planner_route="info"))
     assert result.proposed_plan is None
@@ -131,7 +131,7 @@ def test_no_authorized_tools_allows_direct_response_but_no_executable_steps():
 def test_extraction_revalidates_parsed_domain_proposals_and_normalizer_keeps_membership_guard():
     from core.planner.contract import authorized_planner_schema
 
-    schema = authorized_planner_schema(("read_file",), max_steps=MAX_PROPOSED_STEPS)
+    schema = authorized_planner_schema(("read_file", "write_file"), max_steps=MAX_PROPOSED_STEPS)
     domain = PlannerProposal.model_validate(proposal(tool="none"))
     with pytest.raises(ValueError, match="literal"):
         _extract_planner_proposal({"raw": None, "parsed": domain}, schema)
@@ -245,13 +245,13 @@ def test_retry_feedback_passes_structural_errors_and_excludes_exception_details(
 
 def test_recorded_exact_failures_retry_with_info_route_and_producer_diagnostic():
     question = "List all Python files in the workspace."
-    payload = {"result": "PLAN_PROPOSED", "route": "info", "objective": question, "steps": [{
-        "step_id": "s1", "title": "List all Python files",
+    payload = {"result": "PLAN_PROPOSED", "route": "info", "steps": [{
+        "deliverables": ["Python files"],
         "description": "Search the workspace recursively for all files ending with the .py extension.",
         "deliverable_kind": "exact_enumeration", "dependencies": [], "input_refs": [],
     }]}
     second = deepcopy(payload)
-    second["steps"][0].update(title="Identify all Python files", input_refs=["find_files"])
+    second["steps"][0].update(input_refs=["find_files"])
     ctrl = CortexController(24, planning_capabilities=PlanningCapabilities(
         available_tools=("find_files", "read_file", "write_file"),
     ))
@@ -290,9 +290,9 @@ def test_schema_follows_authorized_categories(tools, expected):
     for name in expected:
         variant = schema["$defs"][name]
         assert variant["additionalProperties"] is False
-        assert list(variant["properties"]).index("deliverable_kind") < list(variant["properties"]).index("primary_tool")
-        assert variant["properties"]["input_refs"]["maxItems"] == 0
+        assert "input_refs" not in variant["properties"]
         if name != "SemanticStep":
+            assert list(variant["properties"]).index("deliverable_kind") < list(variant["properties"]).index("primary_tool")
             assert "primary_tool" in variant["required"]
         assert ("collection_target" in variant["required"]) == (name == "ExactTargetStep")
 
@@ -310,7 +310,7 @@ def test_mixed_plan_binds_real_historical_refs_and_preserves_invalid_ref_feedbac
     payload["route"] = "info"
     payload["steps"][0].update(deliverable_kind="exact_enumeration", primary_tool="find_files",
                                collection_target={"path": "src", "pattern": "*.py"}, input_refs=[sources[0].ref])
-    payload["steps"][1].update(dependencies=["s0"], input_refs=[sources[1].ref, sources[0].ref])
+    payload["steps"][1].update(dependencies=["s1"], input_refs=[sources[1].ref, sources[0].ref])
     payload["steps"][2].update(deliverable_kind="exact_enumeration", primary_tool="source_list")
     invalid = deepcopy(payload)
     invalid["steps"][1]["input_refs"] = ["find_files"]
@@ -334,7 +334,7 @@ def test_mixed_plan_binds_real_historical_refs_and_preserves_invalid_ref_feedbac
     failure = service.run(request)
     feedback = planner_retry_feedback(failure)
     assert feedback.code == "historical_input"
-    assert failure.input_step_ids == ("s0", "s1")
+    assert failure.input_step_ids == ("s1", "s2")
     retry = request.model_copy(update={"attempt": 2, "feedback": feedback, "input_step_ids": failure.input_step_ids})
     assert planner_retry_feedback(service.run(retry)).code == "historical_input"
 
@@ -345,7 +345,7 @@ def test_empty_history_rejects_nonempty_refs_in_runtime_without_losing_correctio
     provider, _ = ollama_provider(payload)
     result = PlannerService(provider=provider).run(planner_input(planner_route="info"))
     assert planner_retry_feedback(result).code == "historical_input"
-    assert result.input_step_ids == ("s0",)
+    assert result.input_step_ids == ("s1",)
 
 
 @pytest.mark.parametrize("tool,target", [("find_files", None), ("source_list", {}), ("read_file", {})])

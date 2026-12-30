@@ -57,20 +57,23 @@ def normalize_planner_proposal(
             return planner_failure(planner_input.request_id, PlanningFailureCategory.UNPLANNABLE,
                                    proposal.message, route=route)
 
-        if planner_input.operation == PlanningOperation.REVISE:
+        revising = planner_input.operation == PlanningOperation.REVISE
+        if revising:
             # Completed IDs are excluded from the unfinished step count below.
             validate_proposed_step_count(proposal.steps)
         available = authorized_plan_tools(planner_input, route=route)
-        revising = planner_input.operation == PlanningOperation.REVISE
-        plan = ExecutionPlan(
-            plan_id=planner_input.base_plan_id if revising else f"{planner_input.identity.execution_id}:plan",
-            revision=planner_input.base_revision + 1 if revising else 1,
-            objective=proposal.objective.strip() or planner_input.context.user_request,
-            available_tools=tuple(sorted(available)),
-            steps=tuple(ExecutionStep(
-                step_id=step.step_id.strip(),
-                title=step.title.strip(),
-                description=step.description.strip(),
+        steps = []
+        for index, step in enumerate(proposal.steps, 1):
+            description = step.description.strip()
+            step_id = (step.step_id or "").strip()
+            if not revising and step.step_id is None:
+                step_id = f"s{index}"
+            # Legacy typed steps without labels bind their original title as a result.
+            title = (step.title or "").strip()
+            if step.title is None and step.deliverables is not None:
+                title = step.deliverables[0] if step.deliverables else description
+            steps.append(ExecutionStep(
+                step_id=step_id, title=title, description=description,
                 primary_tool=step.primary_tool.strip() if step.primary_tool is not None else None,
                 deliverable_kind=step.deliverable_kind,
                 deliverables=step.deliverables,
@@ -79,13 +82,19 @@ def normalize_planner_proposal(
                 status=StepStatus.PENDING,
                 attempt=0,
                 depends_on_step_ids=tuple(ref.strip() for ref in step.dependencies),
-            ) for step in proposal.steps),
+            ))
+        plan = ExecutionPlan(
+            plan_id=planner_input.base_plan_id if revising else f"{planner_input.identity.execution_id}:plan",
+            revision=planner_input.base_revision + 1 if revising else 1,
+            objective=planner_input.base_plan.objective if revising else planner_input.context.user_request,
+            available_tools=tuple(sorted(available)),
+            steps=tuple(steps),
         )
         plan = validate_execution_plan(plan, planner_input, route=route)
         return PlannerResult(outcome=PlannerOutcome.EXECUTION_PLAN,
                              request_id=planner_input.request_id, planner_route=route,
                              proposed_plan=plan,
-                             message=proposal.message or "Plan generated successfully.")
+                             message="Plan generated successfully.")
     except ValidationError as exc:
         return planner_failure(planner_input.request_id, PlanningFailureCategory.INVALID_OUTPUT,
                                f"Planner proposal conversion is invalid ({type(exc).__name__}).", route=route)

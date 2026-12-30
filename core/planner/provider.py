@@ -146,6 +146,7 @@ class LangChainPlannerProvider:
                 header.available_tools,
                 max_steps=MAX_PROPOSED_STEPS,
                 historical_refs=tuple(source.ref for source in header.history_sources),
+                revising=header.revising,
             )
             structured = self.planner_llm.with_structured_output(
                 proposal_schema, method="json_schema", include_raw=True,
